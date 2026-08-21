@@ -1,0 +1,83 @@
+---
+description: King CardGame architecture layers and polish checklist for agents
+alwaysApply: true
+---
+
+# CardGame — agent polish instruction
+
+This repo is a Kivy **King (Кинг)** client. Treat it as **two layers**. Prefer incremental polish over big-bang rewrites.
+
+## Layers
+
+### Base (reusable card engine)
+
+Keep free of King contract names, Russian rules prose, and `"player"`-as-human assumptions where possible:
+
+| Area | Home |
+|------|------|
+| `Card`, suit/rank orders, formatting | `models/card.py` |
+| Deck deal/shuffle (parameterize later) | `models/deck.py` |
+| Phase machine / turn order core | `models/game_controller.py` |
+| Table geometry, hand fans | `layout.py` |
+| Card widget, animations, theme, fonts, audio | `ui/card_widget.py`, `ui/animations.py`, `ui/theme.py`, `ui/fonts.py`, `audio/` |
+| Atlas builders | `tools/` only (Pillow; not runtime) |
+
+### King-specific
+
+| Area | Home |
+|------|------|
+| Contracts, rules/about **text** | `rules/king_rules.py` (no Kivy) |
+| Legal moves, evaluate, scoring | `rules/trick.py` |
+| Match state, foul rewind, modes | `models/game_state.py` |
+| Soft foul notice | `models/game_controller.py` |
+| Bot AI + hints | `ai/bot.py` |
+| Match archive (pickle) | `models/game_archive.py` → `data/games_history.pkl` |
+| Root screen / orchestration | `ui/game_layout.py`, `kinggame.kv` |
+| Popups | `ui/rules_popup.py`, `ui/trick_history.py`, `ui/games_history.py`, `ui/menu_popup.py` |
+
+**Do not** put Kivy widgets under `rules/` or atlas scripts under `models/`.
+
+## Placement rules
+
+1. **Pure Python domain** must import without Kivy (tests / headless).
+2. **UI** may import domain; domain must not import UI.
+3. **Config** holds paths, seats, versions, catch rates — not widget trees.
+4. **KV** owns chrome layout; **Python** owns seat/trick/hand geometry (`layout.py`).
+5. Prefer one source of truth (`BOT_LEVELS`, `SEATS`, scoring scale). No duplicated constants.
+
+## Scoring truth (compact scale)
+
+Implemented in `rules/trick.py` — keep rules prose in sync:
+
+- tricks ±2, hearts ±2 each, boys (J/K) ±4, queens ±8, K♥ ±16, last two (tricks 7–8) ±8
+- `MINUS_KING` / `PLUS_KING`: points **only if** K♥ is in the trick
+- `MINUS_LAST_TWO` / `PLUS_LAST_TWO`: points **only** on trick 7 or 8
+
+## Cleanup checklist (each polish pass)
+
+- [ ] No dead helpers, unused imports, or obsolete `#50/#600` archaeology comments
+- [ ] Sound keys match `SoundManager.SOUNDS` (e.g. `shuffle`, not `card_shuffle`)
+- [ ] New UI → `ui/`; new rules math → `rules/`; persistence → `models/game_archive.py`
+- [ ] After game-over path changes: still call `archive_finished_match`
+- [ ] Foul replay: `load_deal` clears table; `rewind_contract` keeps prior totals
+- [ ] Run `python -m unittest test_game.py -v`
+- [ ] Do not commit secrets; history file under `data/` is local state
+
+## Next-iteration targets (optional)
+
+1. Extract generic `Deck` / follow-suit helpers from King wrappers.
+2. Slim `KingGameLayout` (controller vs view split).
+3. Remove leftover unused theme atlas files under `images/` if confirmed unused.
+4. Parameterize `KingDeck` ranks/size for other 32-card games.
+5. Consider `App.user_data_dir` for archive if the install tree becomes read-only.
+
+## Commands
+
+```text
+python -m pip install -r requirements.txt
+python main.py
+python -m unittest test_game.py -v
+python -m tools.slice_cards_atlas
+```
+
+Python **3.10+**; pinned runtime: see `requirements.txt`.

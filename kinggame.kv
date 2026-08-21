@@ -1,0 +1,473 @@
+#:kivy 2.0.0
+#
+# Widget trees and chrome anchors (menu, status, table_layout, continue).
+# Seat avatars, trick slots, and hand fans: layout.py
+#:import dp kivy.metrics.dp
+
+<KingGameLayout>:
+
+    Button:
+        id: next_turn_btn
+        text: "Продолжить"
+        size_hint: (0.15, 0.07)
+        pos_hint: {"x": 0.83, "y": 0.25}
+        opacity: 0
+        on_release: root.clear_table_and_continue(root)
+
+    Button:
+        id: menu_btn
+        text: "Меню"
+        size_hint: (0.12, 0.055)
+        pos_hint: {"x": 0.01, "y": 0.93}
+        on_release: root.open_menu()
+
+    Label:
+        id: status_label
+        text: ""
+        font_size: "15sp"
+        size_hint: (0.68, 0.15)
+        pos_hint: {"x": 0.01, "y": 0.77}
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+        opacity: 1
+
+    FloatLayout:
+        id: table_layout
+        pos_hint: {"x": 0.28, "y": 0.30}
+        size_hint: (0.44, 0.34)
+
+
+<BotCard>:
+    # size_hint must match layout.SEAT_WIDGET
+    size_hint: 0.15, 0.17
+    orientation: 'vertical'
+    padding: "3dp"
+    spacing: "1dp"
+
+    canvas.before:
+        # Soft drop shadow (offset layers)
+        Color:
+            rgba: 0, 0, 0, 0.22
+        RoundedRectangle:
+            pos: self.x + 3, self.y - 3
+            size: self.size
+            radius: [10, 10, 10, 10]
+        Color:
+            rgba: 0, 0, 0, 0.10
+        RoundedRectangle:
+            pos: self.x + 6, self.y - 6
+            size: self.size
+            radius: [10, 10, 10, 10]
+        # Faint difficulty tint as an inner glow, not a hard frame
+        Color:
+            rgba: self.difficulty_color[0], self.difficulty_color[1], self.difficulty_color[2], 0.28
+        Line:
+            width: 1.15
+            rounded_rectangle: (self.x + 1, self.y + 1, self.width - 2, self.height - 2, 9, 9, 9, 9)
+
+    Image:
+        source: root.avatar_source
+        size_hint_y: 0.58
+        fit_mode: "contain"
+        allow_stretch: True
+        color: 1, 1, 1, 1
+
+    Label:
+        text: root.display_text
+        font_size: "12sp"
+        size_hint_y: 0.42
+        halign: "center"
+        valign: "top"
+        text_size: self.width, None
+        markup: True
+
+
+
+<CardButton>:
+    background_color: (0, 0, 0, 0) if self.has_image else (1, 1, 1, 1)
+    
+    # Добавляем холст с поддержкой вращения
+    canvas.before:
+        PushMatrix
+        Rotate:
+            angle: self.rotation_angle if hasattr(self, 'rotation_angle') else 0
+            axis: 0, 0, 1
+            origin: self.center
+    canvas.after:
+        PopMatrix
+        Color:
+            rgba: root.frame_color
+        Line:
+            width: root.frame_width
+            rounded_rectangle: (root.x + root.frame_rect[0], root.y + root.frame_rect[1], root.frame_rect[2], root.frame_rect[3], 6, 6, 6, 6)
+
+    Image:
+        opacity: 1 if root.has_image else 0
+        source: root.img_path
+        fit_mode: "contain"
+        pos: root.pos
+        size: root.size
+
+
+<TrickRow>:
+    size_hint_y: None
+    height: "40dp"
+    padding: ["10dp", "5dp"]
+    
+    # Используем Kivy-свойство для цвета фона, которое зададим в Python
+    canvas.before:
+        Color:
+            rgba: self.bg_color if hasattr(self, 'bg_color') else (0.15, 0.15, 0.15, 0.5)
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    Label:
+        id: num_lbl
+        size_hint_x: 0.1
+        halign: "center"
+    Label:
+        id: leader_lbl
+        size_hint_x: 0.25
+        shorten: True
+    Label:
+        id: cards_lbl
+        size_hint_x: 0.4
+        bold: True
+    Label:
+        id: winner_lbl
+        size_hint_x: 0.25
+        color: (0.2, 0.8, 0.2, 1)
+        shorten: True
+
+<TrickRoundHeader>:
+    size_hint_y: None
+    height: "34dp"
+    padding: ["10dp", "4dp"]
+    canvas.before:
+        Color:
+            rgba: (0.18, 0.32, 0.28, 1)
+        Rectangle:
+            pos: self.pos
+            size: self.size
+    Label:
+        text: root.title_text
+        bold: True
+        color: (0.95, 0.95, 0.75, 1)
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+
+<TrickHistoryPopup>:
+    title: "История игры — Все взятки"
+    size_hint: (0.9, 0.8)
+    auto_dismiss: True
+
+    BoxLayout:
+        orientation: 'vertical'
+        padding: "10dp"
+        spacing: "10dp"
+
+        # Шапка таблицы
+        BoxLayout:
+            size_hint_y: None
+            height: "30dp"
+            canvas.before:
+                Color:
+                    rgba: (0.2, 0.2, 0.2, 1)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+            Label:
+                text: "№"
+                size_hint_x: 0.1
+            Label:
+                text: "Ход"
+                size_hint_x: 0.25
+            Label:
+                text: "Карты"
+                size_hint_x: 0.4
+            Label:
+                text: "Взял"
+                size_hint_x: 0.25
+
+        # Скроллируемая область для строк
+        ScrollView:
+            do_scroll_x: False
+            do_scroll_y: True
+
+            BoxLayout:
+                id: history_container
+                orientation: 'vertical'
+                size_hint_y: None
+                # Автоматически подстраивает высоту под количество строк
+                height: self.minimum_height
+                spacing: "2dp"
+
+        # Кнопка закрытия
+        Button:
+            text: "Закрыть"
+            size_hint_y: None
+            height: "45dp"
+            on_release: root.dismiss()
+
+<GameHistoryRow>:
+    size_hint_y: None
+    height: "40dp"
+    padding: ["8dp", "4dp"]
+    canvas.before:
+        Color:
+            rgba: self.bg_color
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    Label:
+        text: root.date_text
+        size_hint_x: 0.28
+        color: root.date_color
+        bold: root.bold_scores
+        shorten: True
+        markup: False
+    Label:
+        text: root.score0
+        size_hint_x: 0.18
+        halign: "center"
+        text_size: self.size
+        bold: root.bold_scores
+    Label:
+        text: root.score1
+        size_hint_x: 0.18
+        halign: "center"
+        text_size: self.size
+        bold: root.bold_scores
+    Label:
+        text: root.score2
+        size_hint_x: 0.18
+        halign: "center"
+        text_size: self.size
+        bold: root.bold_scores
+    Label:
+        text: root.score3
+        size_hint_x: 0.18
+        halign: "center"
+        text_size: self.size
+        bold: root.bold_scores
+
+<GamesHistoryPopup>:
+    title: "История игр"
+    size_hint: (0.92, 0.8)
+    auto_dismiss: True
+
+    BoxLayout:
+        orientation: "vertical"
+        padding: "10dp"
+        spacing: "10dp"
+
+        BoxLayout:
+            id: header_row
+            size_hint_y: None
+            height: "30dp"
+            canvas.before:
+                Color:
+                    rgba: (0.2, 0.2, 0.2, 1)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+            Label:
+                text: "Дата"
+                size_hint_x: 0.28
+                bold: True
+            Label:
+                id: hdr_player
+                text: "Вы"
+                size_hint_x: 0.18
+                bold: True
+            Label:
+                id: hdr_bot1
+                text: "Игрок 1"
+                size_hint_x: 0.18
+                bold: True
+            Label:
+                id: hdr_bot2
+                text: "Игрок 2"
+                size_hint_x: 0.18
+                bold: True
+            Label:
+                id: hdr_bot3
+                text: "Игрок 3"
+                size_hint_x: 0.18
+                bold: True
+
+        Label:
+            text: "Нажмите строку, чтобы открыть историю взяток"
+            size_hint_y: None
+            height: "22dp"
+            font_size: "12sp"
+            color: (0.7, 0.7, 0.7, 1)
+
+        ScrollView:
+            do_scroll_x: False
+            do_scroll_y: True
+
+            BoxLayout:
+                id: games_container
+                orientation: "vertical"
+                size_hint_y: None
+                height: self.minimum_height
+                spacing: "2dp"
+
+        Button:
+            text: "Закрыть"
+            size_hint_y: None
+            height: "45dp"
+            on_release: root.dismiss()
+
+<RulesPopup>:
+    title: "Правила игры «Кинг»"
+    size_hint: 0.85, 0.85
+    auto_dismiss: True
+
+    BoxLayout:
+        orientation: 'vertical'
+        padding: "10dp"
+        spacing: "10dp"
+
+        ScrollView:
+            do_scroll_x: False
+            do_scroll_y: True
+            bar_width: "8dp"
+
+            Label:
+                id: rules_label
+                text: root.rules_text
+                size_hint_y: None
+                text_size: self.width, None
+                height: self.texture_size[1]
+                halign: "left"
+                valign: "top"
+                padding: "8dp", "8dp"
+
+        Button:
+            text: "Закрыть"
+            size_hint_y: None
+            height: "45dp"
+            on_release: root.dismiss()
+
+<GameMenuPopup>:
+    auto_dismiss: False
+    size_hint: None, None
+    size: dp(340), dp(530) # Фиксированный размер для всего игрового меню
+        
+    title: ""
+    title_size: 0
+    separator_height: 0
+    # Создаем красивый полупрозрачный темно-серый фон окна со скругленными углами
+    canvas.before:
+        Color:
+            rgba: 0.12, 0.12, 0.12, 0.95  # Темный игровой фон окна
+        RoundedRectangle:
+            size: self.size
+            pos: self.pos
+            radius: [dp(12)]              # Красивое скругление краев меню
+        Color:
+            rgba: 0.2, 0.6, 0.8, 0.5      # Едва заметная неоновая обводка
+        Line:
+            rounded_rectangle: (self.x, self.y, self.width, self.height, dp(12))
+            width: dp(1.5)
+
+    BoxLayout:
+        orientation: 'vertical'
+        padding: dp(16)
+        spacing: dp(8)
+
+        # ТЕПЕРЬ ЭТО НАШ НАДЕЖНЫЙ ЗАГОЛОВОК:
+        Label:
+            text: "МЕНЮ"
+            font_size: '22sp'
+            bold: True
+            color: 1, 1, 1, 1
+            size_hint_y: None
+            height: dp(35)
+            halign: 'center'
+            valign: 'middle'
+
+        # Декоративная разделительная линия под заголовком
+        Widget:
+            size_hint_y: None
+            height: dp(2)
+            canvas:
+                Color:
+                    rgba: 0.2, 0.6, 0.8, 0.8  # Синий разделитель под цвет KingGame
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+
+        # Небольшой пустой отступ
+        Widget:
+            size_hint_y: None
+            height: dp(6)
+
+        # --- КНОПКИ МЕНЮ ---
+        Button:
+            text: "Новая игра"
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.on_new_game()
+
+        Button:
+            text: root.open_game_label
+            size_hint_y: None
+            height: dp(40)
+            text_size: self.width - dp(16), None
+            halign: 'center'
+            valign: 'middle'
+            on_release: root.on_open_game_toggle()
+
+        Button:
+            text: "Тема оформления"
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.on_theme_switch()
+
+        Button:
+            text: root.auto_turn_label
+            size_hint_y: None
+            height: dp(40)
+            text_size: self.width - dp(16), None
+            halign: 'center'
+            valign: 'middle'
+            on_release: root.on_auto_turn_toggle()
+
+        Button:
+            text: "История взяток"
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.on_trick_history()
+
+        Button:
+            text: "История игр"
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.on_game_history()
+
+        Button:
+            text: "Правила игры"
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.on_rules()
+
+        Button:
+            text: "О программе"
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.on_about()
+
+        Button:
+            text: "Выход"
+            size_hint_y: None
+            height: dp(40)
+            background_normal: '' 
+            background_color: 0.6, 0.2, 0.2, 1  # Кнопка «Выход» станет явно красной
+            on_release: root.on_exit()

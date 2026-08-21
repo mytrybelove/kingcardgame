@@ -1,0 +1,12 @@
+# King (Кинг) — CardGame
+#
+# Runtime: Python 3.10+ (developed on 3.10.4)
+# Install:  python -m pip install -r requirements.txt
+# Run:      python main.py
+# Tests:    python -m unittest test_game.py -v
+# Atlases:  python -m tools.slice_cards_atlas   (needs Pillow)
+
+kivy==2.3.1
+
+# Atlas rebuild tools only (tools/slice_*.py). Not required to play.
+Pillow>=9.1.0,<11
