@@ -1,4 +1,7 @@
-"""Project paths, seats, themes ids, avatar URIs, and King foul catch rates."""
+"""Project paths, seats, themes ids, avatar URIs, and King foul catch rates.
+
+Project: KingCardGame (Kivy King / Кинг client).
+"""
 
 from __future__ import annotations
 

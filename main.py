@@ -1,4 +1,4 @@
-"""Application entry point: Kivy window setup and KingGameApp."""
+"""Application entry point: Kivy window setup and KingGameApp (KingCardGame)."""
 
 import os
 

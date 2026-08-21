@@ -1,8 +1,8 @@
-# Architecture overview
+# Architecture overview — KingCardGame
 
 Two layers: a reusable **card engine** base and a **King**-specific game on top.
 
-See `.cursor/rules/cardgame-polish.mdc` for agent placement rules and polish checklist.
+See `.cursor/rules/kingcardgame-polish.mdc` for agent placement rules and polish checklist.
 
 ```
 main.py                 App entry (Kivy)
@@ -24,3 +24,5 @@ data/                   games_history.pkl
 kinggame.kv             Widget trees / chrome
 test_game.py            Unit tests
 ```
+
+Project folder / suggested remote name: **KingCardGame** / `kingcardgame`.

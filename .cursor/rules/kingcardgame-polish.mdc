@@ -1,11 +1,11 @@
 ---
-description: King CardGame architecture layers and polish checklist for agents
+description: KingCardGame architecture layers and polish checklist for agents
 alwaysApply: true
 ---
 
-# CardGame — agent polish instruction
+# KingCardGame — agent polish instruction
 
-This repo is a Kivy **King (Кинг)** client. Treat it as **two layers**. Prefer incremental polish over big-bang rewrites.
+This repo is a Kivy **King (Кинг)** client (`KingCardGame`). Treat it as **two layers**. Prefer incremental polish over big-bang rewrites.
 
 ## Layers
 
@@ -81,3 +81,5 @@ python -m tools.slice_cards_atlas
 ```
 
 Python **3.10+**; pinned runtime: see `requirements.txt`.
+
+Suggested Origin / git repo name when publishing from macOS: **`kingcardgame`**.
