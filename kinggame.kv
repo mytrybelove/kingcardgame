@@ -24,18 +24,20 @@
     Label:
         id: status_label
         text: ""
-        font_size: "15sp"
-        size_hint: (0.68, 0.15)
+        font_size: 19
+        size_hint: (0.38, 0.17)
         pos_hint: {"x": 0.01, "y": 0.77}
         halign: "left"
         valign: "middle"
         text_size: self.size
         opacity: 1
 
+    # Trick zone — pos/size owned by layout.apply_table_layout_geometry (not KV hints).
     FloatLayout:
         id: table_layout
-        pos_hint: {"x": 0.28, "y": 0.30}
-        size_hint: (0.44, 0.34)
+        size_hint: None, None
+        size: 0, 0
+        pos: 0, 0
 
 
 <BotCard>:
@@ -75,25 +77,33 @@
 
     Label:
         text: root.display_text
-        font_size: "12sp"
+        font_size: root.caption_font_size
         size_hint_y: 0.42
         halign: "center"
         valign: "top"
-        text_size: self.width, None
+        text_size: self.width, self.height
         markup: True
 
 
 
 <CardButton>:
+    background_normal: ""
+    background_down: ""
     background_color: (0, 0, 0, 0) if self.has_image else (1, 1, 1, 1)
-    
-    # Добавляем холст с поддержкой вращения
+    # Face drawn on canvas in widget space — avoids Image child pos/root.pos fights
+    # that broke dealing (double-offset) and trick reparent (stack at origin).
     canvas.before:
         PushMatrix
         Rotate:
             angle: self.rotation_angle if hasattr(self, 'rotation_angle') else 0
             axis: 0, 0, 1
             origin: self.center
+        Color:
+            rgba: 1, 1, 1, 1
+        Rectangle:
+            source: self.img_path if self.has_image else ""
+            pos: self.pos
+            size: self.size
     canvas.after:
         PopMatrix
         Color:
@@ -101,13 +111,6 @@
         Line:
             width: root.frame_width
             rounded_rectangle: (root.x + root.frame_rect[0], root.y + root.frame_rect[1], root.frame_rect[2], root.frame_rect[3], 6, 6, 6, 6)
-
-    Image:
-        opacity: 1 if root.has_image else 0
-        source: root.img_path
-        fit_mode: "contain"
-        pos: root.pos
-        size: root.size
 
 
 <TrickRow>:

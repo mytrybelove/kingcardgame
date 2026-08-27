@@ -1,4 +1,4 @@
-from config import BOT_LEVELS, PLAYER_MODES, SEATS
+from config import BOT_LEVELS, PLAYER_MODES, SEATS, logging
 from models.card import Card
 from rules.trick import KingContract, calculate_scores, evaluate_trick
 
@@ -89,6 +89,7 @@ class GameState:
 
     def rewind_contract(self) -> None:
         """Drop this contract's points; keep totals from earlier contracts."""
+        logging.info("rewind_contract round=%s scores=%s", self.current_round_index + 1, dict(self.scores))
         self.scores = self.round_start_scores.copy()
 
     def load_deal(self, hands: list[list[Card]]) -> None:
@@ -123,6 +124,13 @@ class GameState:
                 self.table, self.current_contract.name, self.trick_count
             )
             self.scores[winner_seat] += points
+            logging.info(
+                "process_trick_end winner=%s points=%+d trick=%s contract=%s",
+                winner_seat,
+                points,
+                self.trick_count,
+                self.current_contract.name,
+            )
         return winner_seat
 
     def clear_trick(self) -> bool:

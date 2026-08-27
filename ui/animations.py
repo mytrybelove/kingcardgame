@@ -1,66 +1,90 @@
-"""Deal / play / collect animations and hand layout helpers."""
+"""Deal / play / collect animations — motion only; geometry lives in playfield."""
 
 from __future__ import annotations
 
 from kivy.animation import Animation
 from kivy.clock import Clock
-from kivy.core.window import Window
 
-from config import SEATS
-from layout import SEATS_LAYOUT, TRICK_SLOTS, card_pixel_size, hand_fan_positions
+from config import SEATS, logging
+from layout import SEATS_LAYOUT
 from models.card import Card
-from ui.card_widget import create_card_widget, display_card_on_table
+from ui.card_widget import create_card_widget
+from ui.playfield import (
+    begin_trick_style,
+    card_size_for,
+    clear_tricks,
+    hand_fan_for,
+    iter_trick_cards,
+    ordered_hand_widgets,
+    place_hands,
+    raise_widget,
+    root_size,
+    sync_playfield,
+    trick_target,
+)
 
-# Window-derived card size — refreshed only when the window size changes.
-_cached_window_size: tuple[float, float] | None = None
-_cached_card_size: tuple[float, float] | None = None
+# Back-compat aliases used by game_layout / tests
+layout_metrics = root_size
+window_card_size = card_size_for
+clear_trick_card_widgets = clear_tricks
+iter_trick_card_widgets = iter_trick_cards
 
 
 def invalidate_window_metrics() -> None:
-    """Drop cached card size (call on window resize)."""
-    global _cached_window_size, _cached_card_size
-    _cached_window_size = None
-    _cached_card_size = None
+    from ui.playfield import invalidate_metrics
+
+    invalidate_metrics()
 
 
-def window_card_size() -> tuple[float, float]:
-    """Return (card_width, card_height) for the current window; cached until resize."""
-    global _cached_window_size, _cached_card_size
-    size = (float(Window.width), float(Window.height))
-    if _cached_window_size != size or _cached_card_size is None:
-        _cached_window_size = size
-        _cached_card_size = card_pixel_size(size[0])
-    return _cached_card_size
+def sync_table_layout_geometry(layout):
+    from ui.playfield import sync_table_zone
+
+    return sync_table_zone(layout)
 
 
-def _seat_fan_positions(layout, seat: str, cards: list) -> list[tuple[float, float]]:
-    """All fan targets for one seat at the current window size."""
-    suit_gaps = seat == "player" or layout.state.training_mode
-    return hand_fan_positions(
-        seat,
-        cards,
-        float(Window.width),
-        float(Window.height),
-        suit_gaps=suit_gaps,
-        card_size=window_card_size(),
+def sync_seat_widgets(layout) -> None:
+    from ui.playfield import sync_seats
+
+    sync_seats(layout)
+
+
+def reflow_table_trick_cards(layout) -> None:
+    from ui.playfield import place_tricks, sync_table_zone
+
+    sync_table_zone(layout)
+    place_tricks(layout)
+
+
+def snap_all_hands(layout) -> None:
+    """Place hands + seats + tricks after deal or resize."""
+    sync_playfield(
+        layout, hands=True, tricks=True, seats=True, table=True,
+        restack_tricks=True, log=True,
     )
 
 
-def animate_dealing(layout) -> None:
-    """Deal cards one-by-one from the deck center to each seat fan."""
-    card_width, card_height = window_card_size()
-    deck_x = (Window.width / 2) - (card_width / 2)
-    deck_y = (Window.height / 2) - (card_height / 2)
+def reflow_hands_after_resize(layout) -> None:
+    from models.game_controller import Phase
 
-    # Precompute full-hand targets once per seat (fixed until resize / re-deal).
-    fan_targets = {
-        seat: _seat_fan_positions(layout, seat, layout.state.hands.get(seat, []))
-        for seat in SEATS
-    }
+    if layout.controller.phase == Phase.DEALING:
+        return
+    ww, wh = root_size(layout)
+    logging.info("reflow_hands window=%sx%s", int(ww), int(wh))
+    sync_playfield(layout, restack_tricks=True, log=True)
+
+
+def animate_dealing(layout) -> None:
+    """Deal cards one-by-one from deck center to each seat fan (root pixels)."""
+    # Seats + table zone only — do not touch trick list during deal.
+    sync_playfield(layout, hands=False, tricks=False, seats=True, table=True)
+
+    ww, wh = root_size(layout)
+    card_width, card_height = card_size_for(layout)
+    deck_x = (ww / 2) - (card_width / 2)
+    deck_y = (wh / 2) - (card_height / 2)
 
     dealing_queue = []
     max_cards = max(len(layout.state.hands.get(seat, [])) for seat in SEATS)
-
     for i in range(max_cards):
         for seat in SEATS:
             hand = layout.state.hands.get(seat, [])
@@ -70,6 +94,15 @@ def animate_dealing(layout) -> None:
     if not dealing_queue:
         return
 
+    logging.info(
+        "animate_dealing cards=%s card_size=%sx%s window=%sx%s",
+        len(dealing_queue),
+        int(card_width),
+        int(card_height),
+        int(ww),
+        int(wh),
+    )
+
     sound_duration = 2.0
     total_cards_count = len(dealing_queue)
     step_delay = sound_duration / max(total_cards_count - 1, 1)
@@ -78,13 +111,20 @@ def animate_dealing(layout) -> None:
     if hasattr(layout, "sounds") and layout.sounds:
         layout.sounds.play("deal")
 
+    # Precompute fans once so mid-deal resize cannot scramble targets.
+    fan_cache = {
+        seat: hand_fan_for(layout, seat, list(layout.state.hands.get(seat, [])))
+        for seat in SEATS
+    }
+
     def deploy_next_card(_dt, current_index: int = 0):
         if current_index >= total_cards_count:
             return
 
         seat, card, card_index = dealing_queue[current_index]
-        targets = fan_targets[seat]
-        final_x, final_y = targets[card_index] if card_index < len(targets) else (0.0, 0.0)
+        targets = fan_cache.get(seat) or []
+        final_x, final_y = targets[card_index] if card_index < len(targets) else (deck_x, deck_y)
+        cw, ch = card_size_for(layout)
 
         if seat == "player":
             is_hidden = not layout.state.player_deal_face_up()
@@ -92,7 +132,9 @@ def animate_dealing(layout) -> None:
             is_hidden = not layout.state.open_hands()
 
         card_widget = create_card_widget(card, on_press=None, hidden=is_hidden)
-        card_widget.size = (card_width, card_height)
+        card_widget.table_seat = ""
+        card_widget.size_hint = (None, None)
+        card_widget.size = (cw, ch)
         card_widget.pos = (deck_x, deck_y)
 
         if seat == "player":
@@ -113,177 +155,165 @@ def animate_dealing(layout) -> None:
     def finalize_dealing(_dt):
         if hasattr(layout, "sounds") and layout.sounds:
             layout.sounds.stop("deal")
-        reposition_player_hand(layout)
-        layout.on_dealing_complete()
+        logging.info("animate_dealing complete")
+
+        def snap_and_start(_dt2):
+            snap_all_hands(layout)
+            layout.on_dealing_complete()
+
+        Clock.schedule_once(snap_and_start, 0)
 
     deploy_next_card(0, 0)
     Clock.schedule_once(finalize_dealing, total_animation_time)
 
 
-def calculate_card_target(
-    seat: str, card_index: int, total_cards: int,
-    card_width: float, card_height: float, layout,
-) -> tuple[float, float]:
-    """Pixel position for one card; prefers a full-hand fan compute when possible."""
-    hand_cards = layout.state.hands.get(seat, [])
-    cards = hand_cards[:total_cards] if total_cards else hand_cards
-    positions = hand_fan_positions(
-        seat,
-        cards,
-        float(Window.width),
-        float(Window.height),
-        suit_gaps=seat == "player" or layout.state.training_mode,
-        card_size=(card_width, card_height),
-    )
-    if not positions:
-        return 0.0, 0.0
-    idx = min(card_index, len(positions) - 1)
-    return positions[idx]
-
-
-def _table_card_pixel_pos(layout, seat: str) -> tuple[float, float]:
-    """Window pixel pos for a seat's trick slot inside table_layout."""
-    table = layout.ids.table_layout
-    hint = TRICK_SLOTS[seat]
-    return (
-        table.x + table.width * hint.x,
-        table.y + table.height * hint.y,
-    )
-
-
 def play_card_animated(layout, seat: str, card: Card, card_widget=None) -> None:
-    """Animate one card from hand to table; controller validates the move."""
+    """Animate the same hand widget to the trick slot (no second card spawn)."""
     if not layout.controller.try_play(seat, card):
+        logging.info("play_card_animated rejected seat=%s card=%s", seat, card)
         return
 
+    logging.info("play_card_animated seat=%s card=%s", seat, card)
+    # First card of a new trick picks the compass; it stays put (even on resize)
+    # until clear_tricks. Never re-draw per card.
+    if len(layout.state.table) == 1:
+        begin_trick_style(layout)
     layout.controller.set_animating()
-    card_width, card_height = window_card_size()
+    card_width, card_height = card_size_for(layout)
 
     if seat == "player" and card_widget:
         if card_widget in layout.card_widgets:
             layout.card_widgets.remove(card_widget)
-        current_pixel_pos = card_widget.pos
-        card_widget.disabled = True
     else:
-        current_pixel_pos = None
         bot_widgets = layout.bot_card_widgets.get(seat, [])
-        target = next((w for w in bot_widgets if w.card_data == card), None)
-        if target:
-            bot_widgets.remove(target)
-            current_pixel_pos = target.pos
-            layout.remove_widget(target)
-        if not current_pixel_pos:
-            current_pixel_pos = SEATS_LAYOUT[seat].pixel_pos(Window.width, Window.height)
+        if card_widget is None:
+            card_widget = next((w for w in bot_widgets if w.card_data == card), None)
+        if card_widget in bot_widgets:
+            bot_widgets.remove(card_widget)
+        if card_widget is None:
+            card_widget = create_card_widget(
+                card, on_press=None,
+                hidden=seat != "player" and not layout.state.training_mode,
+            )
+            card_widget.pos = SEATS_LAYOUT[seat].pixel_pos(*root_size(layout))
+            layout.add_widget(card_widget)
 
-        card_widget = create_card_widget(
-            card, on_press=None, hidden=seat != "player" and not layout.state.training_mode
-        )
-        card_widget.size = (card_width, card_height)
-        card_widget.pos = current_pixel_pos
-        layout.add_widget(card_widget)
+    current_pixel_pos = tuple(card_widget.pos)
+    card_widget.disabled = True
+    card_widget.table_seat = ""
+    card_widget.size_hint = (None, None)
+    card_widget.size = (card_width, card_height)
+    # This play is the top of the trick — raise before flight so it slides over.
+    raise_widget(layout, card_widget)
 
-    table_slot = TRICK_SLOTS[seat]
-    target_x, target_y = _table_card_pixel_pos(layout, seat)
-    anim = Animation(pos=(target_x, target_y), duration=0.18, t="out_quad")
+    target_x, target_y, tw_px, th_px = trick_target(layout, seat)
+    logging.info(
+        "play_card_target seat=%s from=%s to=(%s,%s) trick=%sx%s",
+        seat,
+        (int(current_pixel_pos[0]), int(current_pixel_pos[1])),
+        int(target_x),
+        int(target_y),
+        int(tw_px),
+        int(th_px),
+    )
+    anim = Animation(
+        pos=(target_x, target_y),
+        size=(tw_px, th_px),
+        duration=0.18,
+        t="out_quad",
+    )
 
     if seat != "player" and not layout.state.training_mode:
         def flip_at_half(_anim, _widget, progress):
             if progress >= 0.5 and card_widget.is_hidden:
                 card_widget.flip(hidden=False)
+
         anim.bind(on_progress=flip_at_half)
 
     if hasattr(layout, "sounds") and layout.sounds:
         layout.sounds.play("play")
 
     def on_animation_complete(*_args):
-        layout.remove_widget(card_widget)
-        display_card_on_table(layout.ids.table_layout, card, table_slot.pos_hint())
-        if seat == "player":
-            reposition_player_hand(layout)
+        card_widget.table_seat = seat
+        card_widget.disabled = True
+        card_widget.pos_hint = {}
+        card_widget.size_hint = (None, None)
+        # Re-query: a resize mid-flight makes the pre-flight target stale.
+        land_x, land_y, land_w, land_h = trick_target(layout, seat)
+        card_widget.size = (land_w, land_h)
+        card_widget.pos = (land_x, land_y)
+        if card_widget.is_hidden:
+            card_widget.flip(hidden=False)
+        # place_hands re-adds the south fan, so raise this card after it, not before,
+        # or the landed trick card ends up under the hand. Only this card — do not
+        # restack the pile (that respawns z-order).
+        place_hands(layout)
+        raise_widget(layout, card_widget)
         layout.on_play_complete(seat)
 
     anim.bind(on_complete=on_animation_complete)
     anim.start(card_widget)
 
 
+def reposition_bot_hand(layout, seat: str) -> None:
+    ordered = ordered_hand_widgets(layout, seat)
+    layout.bot_card_widgets[seat] = ordered
+    if not ordered:
+        return
+    card_size = card_size_for(layout)
+    cards = [w.card_data for w in ordered]
+    positions = hand_fan_for(layout, seat, cards)
+    for i, widget in enumerate(ordered):
+        widget.table_seat = ""
+        widget.size_hint = (None, None)
+        widget.size = card_size
+        if i < len(positions):
+            widget.pos = positions[i]
+
+
 def reposition_player_hand(layout) -> None:
-    """Re-space the player's remaining hand once (hand composition may have changed)."""
-    widgets = layout.card_widgets
+    widgets = ordered_hand_widgets(layout, "player")
+    layout.card_widgets = widgets
     if not widgets:
         return
-
-    card_width, card_height = window_card_size()
-    cards = [btn.card_data for btn in widgets]
-    positions = _seat_fan_positions(layout, "player", cards)
-    card_size = (card_width, card_height)
-
+    card_size = card_size_for(layout)
+    cards = [w.card_data for w in widgets]
+    positions = hand_fan_for(layout, "player", cards)
     for i, card_btn in enumerate(widgets):
-        card_btn.flip(False)
+        card_btn.table_seat = ""
+        card_btn.size_hint = (None, None)
         card_btn.size = card_size
-        if card_btn.parent == layout:
+        if i < len(positions):
+            card_btn.pos = positions[i]
+    # Keep player cards above chrome for clicks
+    for card_btn in widgets:
+        if card_btn.parent is layout:
             layout.remove_widget(card_btn)
             layout.add_widget(card_btn)
-        pos = positions[i] if i < len(positions) else (0.0, 0.0)
-        Animation(pos=pos, duration=0.2, t="out_quad").start(card_btn)
 
 
 def refresh_bot_hand_faces(layout) -> None:
-    """Flip and re-space existing bot fans after training mode changes (no re-deal)."""
-    hidden = not layout.state.training_mode
     for seat, widgets in layout.bot_card_widgets.items():
-        if not widgets:
-            continue
-        cards = [w.card_data for w in widgets]
-        positions = _seat_fan_positions(layout, seat, cards)
-        for index, widget in enumerate(widgets):
-            widget.flip(hidden=hidden)
-            if index < len(positions):
-                widget.pos = positions[index]
+        show = layout.state.open_hands()
+        for w in widgets:
+            if w.is_hidden == (not show):
+                continue
+            w.flip(hidden=not show)
 
 
-def reflow_hands_after_resize(layout) -> None:
-    """Snap existing hand widgets to new geometry after a window resize."""
-    invalidate_window_metrics()
-    card_width, card_height = window_card_size()
-    card_size = (card_width, card_height)
-
-    if layout.card_widgets:
-        cards = [btn.card_data for btn in layout.card_widgets]
-        positions = _seat_fan_positions(layout, "player", cards)
-        for i, btn in enumerate(layout.card_widgets):
-            btn.size = card_size
-            if i < len(positions):
-                btn.pos = positions[i]
-
-    for seat, widgets in layout.bot_card_widgets.items():
-        if not widgets:
-            continue
-        cards = [w.card_data for w in widgets]
-        positions = _seat_fan_positions(layout, seat, cards)
-        for i, widget in enumerate(widgets):
-            widget.size = card_size
-            if i < len(positions):
-                widget.pos = positions[i]
-
-
-def animate_collect_trick(
-    layout, winner_seat: str, audio_marker: str, on_complete_callback
-) -> None:
-    """Fly table cards to the winner and run the post-trick callback."""
-    table_layout = layout.ids.table_layout
-    table_cards = list(table_layout.children)
+def animate_collect_trick(layout, winner_seat: str, audio_marker: str, on_complete_callback) -> None:
+    """Fly trick cards (on root) to the winner seat."""
+    table_cards = iter_trick_cards(layout)
+    logging.info("animate_collect_trick winner=%s cards=%s", winner_seat, len(table_cards))
     if not table_cards:
         on_complete_callback()
         return
 
+    ww, wh = root_size(layout)
     if winner_seat == "player":
-        global_target_x, global_target_y = Window.width / 2, Window.height * 0.04
+        target_x, target_y = ww / 2, wh * 0.04
     else:
-        global_target_x, global_target_y = SEATS_LAYOUT[winner_seat].pixel_pos(
-            Window.width, Window.height
-        )
-
-    target_x, target_y = table_layout.to_widget(global_target_x, global_target_y)
+        target_x, target_y = SEATS_LAYOUT[winner_seat].pixel_pos(ww, wh)
 
     if hasattr(layout, "sounds") and layout.sounds:
         if audio_marker == "win":

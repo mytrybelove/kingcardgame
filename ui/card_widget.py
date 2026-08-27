@@ -22,7 +22,7 @@ class CardButton(Button):
     has_image = BooleanProperty(False)
     is_hidden = BooleanProperty(False)
     rotation_angle = NumericProperty(0)
-    hint_frame = StringProperty("none")
+    table_seat = StringProperty("")
     frame_color = ColorProperty((0, 0, 0, 0))
     frame_width = NumericProperty(1)
     frame_rect = ListProperty([0.0, 0.0, 0.0, 0.0])
@@ -114,10 +114,24 @@ def create_card_widget(card: Card, on_press, hidden: bool = False) -> CardButton
     return btn
 
 
-def display_card_on_table(table_layout, card: Card, pos_hint: dict) -> None:
-    """Place a static, non-clickable card on the trick area."""
+def display_card_on_table(
+    root_layout,
+    card: Card,
+    seat: str,
+    *,
+    window_width: float | None = None,
+    window_height: float | None = None,
+) -> CardButton:
+    """Place a trick card on the root in window pixels (same space as deal/play)."""
+    from ui.playfield import trick_target
+
+    x, y, tw, th = trick_target(root_layout, seat)
     btn = CardButton(card=card, hidden=False)
-    btn.pos_hint = pos_hint
-    btn.size_hint = (0.42, 0.72)
+    btn.table_seat = seat
+    btn.pos_hint = {}
+    btn.size_hint = (None, None)
+    btn.size = (tw, th)
+    btn.pos = (x, y)
     btn.disabled = True
-    table_layout.add_widget(btn)
+    root_layout.add_widget(btn)
+    return btn

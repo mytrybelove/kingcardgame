@@ -12,13 +12,22 @@ PROJECT_ROOT = Path(__file__).parent
 LOGS_DIR = PROJECT_ROOT / "Logs"
 LOGS_DIR.mkdir(exist_ok=True)
 
-logging.basicConfig(
-    filename=str(LOGS_DIR / "game.log"),
-    filemode="w",
-    encoding="utf-8",
-    level=logging.DEBUG,
-    format="%(asctime)s - %(message)s",
-)
+_GAME_LOG = LOGS_DIR / "game.log"
+
+
+def setup_game_logging() -> None:
+    """Write to Logs/game.log; call again after Kivy init (Kivy replaces handlers)."""
+    logging.basicConfig(
+        filename=str(_GAME_LOG),
+        filemode="w",
+        encoding="utf-8",
+        level=logging.DEBUG,
+        format="%(asctime)s - %(message)s",
+        force=True,
+    )
+
+
+setup_game_logging()
 
 IMAGES_DIR = PROJECT_ROOT / "images"
 SOUNDS_DIR = PROJECT_ROOT / "sounds"

@@ -9,8 +9,14 @@ from kivy.uix.popup import Popup
 
 from ai.bot import choose_card, classify_player_moves
 from audio.sound_manager import SoundManager
-from config import APP_VERSION, SEATS
-from layout import SEATS_LAYOUT
+from config import APP_VERSION, SEATS, WINDOW_HEIGHT, logging
+from layout import (
+    CHROME_FONT_SIZE,
+    CHROME_HEIGHT_HINT,
+    SEATS_LAYOUT,
+    font_for_box,
+    status_font_size,
+)
 from models.card import SUIT_RUS
 from models.deck import KingDeck
 from models.game_archive import append_finished_game
@@ -19,10 +25,13 @@ from rules.king_rules import about_text
 from rules.trick import evaluate_trick
 from ui.animations import (
     animate_dealing,
+    clear_trick_card_widgets,
+    iter_trick_card_widgets,
     play_card_animated,
     refresh_bot_hand_faces,
     reflow_hands_after_resize,
 )
+from ui.playfield import sync_playfield
 from ui.bot_layout import BotCard
 from ui.card_widget import CardButton
 from ui.games_history import GamesHistoryPopup
@@ -36,6 +45,7 @@ class KingGameLayout(FloatLayout):
     """Root UI: renders table, routes input to GameController, drives animations."""
 
     def __init__(self, **kwargs):
+        self._chrome_fonts_bound: bool = False
         super().__init__(**kwargs)
         self.ui_labels: dict[str, BotCard] = {}
         self.game_history: list[dict] = []
@@ -43,20 +53,103 @@ class KingGameLayout(FloatLayout):
         self.controller = GameController()
         self.card_widgets: list = []
         self.bot_card_widgets = {s: [] for s in SEATS if s != "player"}
+        # Trick compass is a view choice, not game state; ui.playfield owns both.
+        self.trick_style = None
+        self.trick_style_bag = None
         self._menu_popup: GameMenuPopup | None = None
         self._last_trick_winner: str | None = None
         self._winner_is_preview: bool = False
+        self._initial_deal_started: bool = False
+        self._dealing_active: bool = False
 
         theme_manager.on_change(lambda _t: self.refresh_theme_art())
         Clock.schedule_once(lambda dt: self.refresh_theme_art(), 0)
+        self.bind(size=self._on_layout_size)
         Window.bind(on_resize=self._on_window_resize)
 
         self.render_opponents()
+        Clock.schedule_once(lambda _dt: self._bind_chrome_fonts(), 0)
+        Clock.schedule_once(self._start_when_ready, 0)
+
+    def _start_when_ready(self, _dt) -> None:
+        """Wait until Kivy has a real window size before the first deal."""
+        from ui.playfield import root_size
+
+        ww, wh = root_size(self)
+        if ww < 200 or wh < 200:
+            Clock.schedule_once(self._start_when_ready, 0.05)
+            return
+        if self._initial_deal_started:
+            return
+        self._initial_deal_started = True
+        logging.info("layout_ready window=%sx%s layout=%sx%s", int(ww), int(wh), int(self.width), int(self.height))
         self.start_new_round()
 
+    def on_kv_post(self, base_widget):
+        self._bind_chrome_fonts()
+
+    def _bind_chrome_fonts(self) -> None:
+        """Keep menu / status / continue type scaled with the window."""
+        status = self.ids.get("status_label")
+        menu = self.ids.get("menu_btn")
+        nxt = self.ids.get("next_turn_btn")
+        if not status:
+            return
+        if not self._chrome_fonts_bound:
+            status.bind(size=self._fit_status_font)
+            if menu:
+                menu.bind(size=self._fit_chrome_font)
+            if nxt:
+                nxt.bind(size=self._fit_chrome_font)
+            self._chrome_fonts_bound = True
+        self._fit_status_font(status)
+        if menu:
+            self._fit_chrome_font(menu)
+        if nxt:
+            self._fit_chrome_font(nxt)
+        # Playfield owns seats/table; do not bind table.pos → reflow (feedback loop).
+        if hasattr(self, "controller"):
+            sync_playfield(self, hands=False, tricks=True, seats=True, table=True)
+        else:
+            Clock.schedule_once(lambda _dt: self._bind_chrome_fonts(), 0)
+
+    def _schedule_geometry_reflow(self, _dt=None) -> None:
+        """Reflow playfield once after layout size settles."""
+        if not hasattr(self, "controller"):
+            return
+        from models.game_controller import Phase
+
+        if self.controller.phase == Phase.DEALING:
+            sync_playfield(self, hands=False, tricks=False, seats=True, table=True)
+        else:
+            reflow_hands_after_resize(self)
+
+    def _fit_status_font(self, label, *_args) -> None:
+        label.font_size = status_font_size(Window.width, Window.height)
+
+    def _fit_chrome_font(self, widget, *_args) -> None:
+        design = CHROME_HEIGHT_HINT * WINDOW_HEIGHT
+        widget.font_size = font_for_box(widget.height, design, CHROME_FONT_SIZE)
+
+    def _on_layout_size(self, _instance, _size) -> None:
+        self._apply_resize()
+
     def _on_window_resize(self, _window, _width, _height) -> None:
-        """Recache metrics and snap hand fans when the window size changes."""
-        reflow_hands_after_resize(self)
+        self._apply_resize()
+
+    def _apply_resize(self) -> None:
+        status = self.ids.get("status_label")
+        if status:
+            self._fit_status_font(status)
+        logging.info(
+            "resize window=%sx%s layout=%sx%s",
+            int(Window.width),
+            int(Window.height),
+            int(self.width),
+            int(self.height),
+        )
+        Clock.unschedule(self._schedule_geometry_reflow)
+        Clock.schedule_once(self._schedule_geometry_reflow, 0)
 
     def open_menu(self) -> None:
         """Open the main in-game menu."""
@@ -67,6 +160,7 @@ class KingGameLayout(FloatLayout):
 
     def new_game(self) -> None:
         """Start a full match from zero; running scores are cleared only here."""
+        logging.info("new_game")
         self.game_history = []
         self.state.reset_match()
         self.controller.phase = Phase.DEALING
@@ -109,6 +203,7 @@ class KingGameLayout(FloatLayout):
 
     def _clear_table(self) -> None:
         """Remove trick cards and hide the continue control."""
+        clear_trick_card_widgets(self)
         table = self.ids.get("table_layout")
         if table:
             table.clear_widgets()
@@ -119,11 +214,22 @@ class KingGameLayout(FloatLayout):
 
     def start_new_round(self, *, replay_contract: bool = False) -> None:
         """Deal the next contract. Scores stay; replay_contract only rewinds this round."""
+        if self._dealing_active:
+            logging.info("start_new_round skipped: deal in progress")
+            return
         if self.controller.phase == Phase.GAME_OVER:
+            logging.info("start_new_round skipped: game over")
             return
 
         if replay_contract:
+            logging.info("start_new_round replay_contract round=%s", self.state.current_round_index + 1)
             self.state.rewind_contract()
+        else:
+            logging.info(
+                "start_new_round contract=%s round=%s/14",
+                self.state.current_contract.value,
+                self.state.current_round_index + 1,
+            )
 
         self._clear_card_widgets()
         self._clear_table()
@@ -137,13 +243,22 @@ class KingGameLayout(FloatLayout):
         self.state.load_deal(deck.deal_to_four())
         self.controller.start_round()
         self.state.begin_contract()
+        self._dealing_active = True
+        logging.info("deal leader=%s", self.controller.trick_leader)
 
         Clock.schedule_once(lambda dt: animate_dealing(self), 0.1)
         self.update_ui_labels()
 
     def on_dealing_complete(self) -> None:
         """Called when deal animation ends; start bot chain if a bot leads."""
+        self._dealing_active = False
         self.controller.on_dealing_done()
+        logging.info(
+            "dealing_complete leader=%s phase=%s turn=%s",
+            self.controller.trick_leader,
+            self.controller.phase.name,
+            self.controller.current_seat,
+        )
         self.update_ui_labels()
         if self.controller.current_seat != "player":
             Clock.schedule_once(self.bot_turns, 0.1)
@@ -219,11 +334,8 @@ class KingGameLayout(FloatLayout):
             for widget in widgets:
                 if isinstance(widget, CardButton):
                     widget.apply_theme()
-        table = self.ids.get("table_layout")
-        if table:
-            for widget in table.children:
-                if isinstance(widget, CardButton):
-                    widget.apply_theme()
+        for widget in iter_trick_card_widgets(self):
+            widget.apply_theme()
         self.refresh_player_hints()
 
     def play_card_animated(self, card_widget) -> None:
@@ -233,6 +345,12 @@ class KingGameLayout(FloatLayout):
     def on_play_complete(self, seat: str) -> None:
         """Resume phase after a card lands; show continue or schedule next bot."""
         self.controller.on_play_complete(seat)
+        logging.info(
+            "play_complete seat=%s phase=%s trick_cards=%s",
+            seat,
+            self.controller.phase.name,
+            len(self.state.table),
+        )
 
         if self.controller.phase == Phase.TRICK_COMPLETE:
             # Preview winner while the table is still full — before Continue / scoring.
@@ -281,6 +399,7 @@ class KingGameLayout(FloatLayout):
             table_cards=table_cards,
             all_hands=self.state.hands,
         )
+        logging.info("bot_turn seat=%s card=%s", seat, chosen)
         play_card_animated(self, seat, chosen)
 
     def update_ui_labels(self) -> None:
@@ -330,6 +449,7 @@ class KingGameLayout(FloatLayout):
 
         # Unnoticed fouls already played out — only noticed ones restart the round.
         if self.controller.player_erred:
+            logging.info("foul noticed — replay contract")
             self.catch_player_error()
             return
 
@@ -339,6 +459,13 @@ class KingGameLayout(FloatLayout):
         is_negative = "MINUS_" in self.state.current_contract.name
 
         winner_seat = self.controller.finish_trick()
+        logging.info(
+            "trick_scored leader=%s winner=%s trick=%s/8 contract=%s",
+            leader,
+            winner_seat,
+            self.state.trick_count,
+            self.state.current_contract.value,
+        )
         self._last_trick_winner = winner_seat
         self._winner_is_preview = False
         self.end_of_trick(leader, winner_seat, cards)
@@ -355,14 +482,21 @@ class KingGameLayout(FloatLayout):
 
         def finalize_clear_table():
             is_round_over = self.controller.clear_trick()
-            self.ids.table_layout.clear_widgets()
+            clear_trick_card_widgets(self)
+            table = self.ids.get("table_layout")
+            if table:
+                table.clear_widgets()
             if self.controller.phase == Phase.GAME_OVER:
+                logging.info("game_over scores=%s", dict(self.state.scores))
                 self.update_ui_labels()
                 self.archive_finished_match()
-                self.show_game_results()
+                self.ids.status_label.text = "Эта Игра окончена.\nНачните новую игру."
+                self.show_games()
             elif is_round_over:
+                logging.info("contract_complete round=%s/14", self.state.current_round_index)
                 self.start_new_round()
             else:
+                logging.info("next_trick leader=%s", winner_seat)
                 self._last_trick_winner = None
                 self._winner_is_preview = False
                 self.controller.begin_next_trick(winner_seat)
@@ -386,6 +520,11 @@ class KingGameLayout(FloatLayout):
 
     def catch_player_error(self) -> None:
         """Penalty only when a bot noticed the foul — restart this contract round."""
+        logging.info(
+            "catch_player_error tricks_played=%s round=%s",
+            self.state.trick_count,
+            self.state.current_round_index + 1,
+        )
         self.sounds.play("trick_lose")
         chance_pct = int(self.controller.catch_chance() * 100)
 
@@ -411,7 +550,10 @@ class KingGameLayout(FloatLayout):
 
         def reset_round_action(_btn):
             popup.dismiss()
-            self.ids.table_layout.clear_widgets()
+            clear_trick_card_widgets(self)
+            table = self.ids.get("table_layout")
+            if table:
+                table.clear_widgets()
             self.controller.player_erred = False
             tricks_to_remove = self.state.trick_count
             if tricks_to_remove > 0:
@@ -423,6 +565,7 @@ class KingGameLayout(FloatLayout):
 
     def archive_finished_match(self) -> None:
         """Persist date, SEATS-ordered scores, and trick history after game over."""
+        logging.info("archive_match tricks=%s", len(self.game_history))
         append_finished_game(
             self.state.scores,
             self.game_history,

@@ -4,8 +4,14 @@ from kivy.properties import ColorProperty, NumericProperty, StringProperty
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 
-from config import bot_avatar_uri, player_avatar_uri
-from layout import SeatLayout
+from config import WINDOW_HEIGHT, bot_avatar_uri, player_avatar_uri
+from layout import (
+    SEAT_CAPTION_HEIGHT_FRAC,
+    SEAT_FONT_SIZE,
+    SEAT_WIDGET,
+    SeatLayout,
+    font_for_box,
+)
 
 DIFFICULTY_TITLES = {
     "novice": "Новичок",
@@ -44,6 +50,7 @@ class BotCard(ButtonBehavior, BoxLayout):
     difficulty_title = StringProperty("")
     difficulty_color = ColorProperty([0.15, 0.35, 0.2, 1])
     display_text = StringProperty("")
+    caption_font_size = NumericProperty(SEAT_FONT_SIZE)
 
     def __init__(
         self,
@@ -62,6 +69,13 @@ class BotCard(ButtonBehavior, BoxLayout):
         if seat is not None:
             self.bot_name = seat.name
         self.card_count = initial_count
+        self.bind(size=self._fit_caption_font)
+
+    def _fit_caption_font(self, *_args) -> None:
+        """Keep the three caption lines inside this seat widget."""
+        design = SEAT_WIDGET.height * SEAT_CAPTION_HEIGHT_FRAC * WINDOW_HEIGHT
+        box = self.height * SEAT_CAPTION_HEIGHT_FRAC
+        self.caption_font_size = font_for_box(box, design, SEAT_FONT_SIZE)
 
     def on_kv_post(self, base_widget):
         """Apply difficulty styling once KV bindings are ready."""

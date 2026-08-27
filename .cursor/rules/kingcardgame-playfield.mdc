@@ -1,0 +1,71 @@
+---
+description: Playfield coordinates, card scale, and trick-cross geometry — apply before any table/hand/trick UI change
+alwaysApply: true
+---
+
+# KingCardGame — playfield and trick UI
+
+Solve table/hand/trick tasks from this file. Do **not** iterate overlap % or shrink cards until a preview proves the math.
+
+## Ownership
+
+| What | Owner | Coordinate space |
+|------|--------|------------------|
+| Seats, hands, landed tricks, live style choice | `ui/playfield.py` | **Root window pixels** |
+| Sizes / plus math / `TrickStyle` / `TrickStyleBag` | `layout.py` | Pure Python (no Kivy) |
+| Deal / play / collect motion only | `ui/animations.py` | Animates widgets already on root |
+| Felt chrome (Меню, status, Продолжить) | `kinggame.kv` | hints OK |
+| `ids.table_layout` | marker only | `apply_table_layout_geometry` pins it |
+
+Cards are **direct children of `KingGameLayout`**. Never parent a card under `table_layout`. Play **reuses the hand widget** (no second spawn). `raise_widget` **before** flight, and again **after** the landing `place_hands` (that call re-adds the south fan on top); never restack the whole pile on land (that pops z-order). Resize may `restack_tricks=True`. On land, re-read `trick_target` — a mid-flight resize makes the pre-flight target stale.
+
+`ui/playfield.py` and `ui/animations.py` must stay **headless-importable**: import `kivy.core.window` lazily inside a function (a module-level import creates the real window and aborts tests).
+
+`live_table_box` / trick math use `compute_layout`, **never** `table.x/y` (KV/`FloatLayout` can leave the marker at `(0,0)` while size is non-zero → trick sits on South).
+
+Card face is a **canvas `Rectangle` + `img_path`**, not a child `Image` (child `Image: pos: root.pos` double-offsets after reparent).
+
+## Scale (one size)
+
+`card_pixel_size`: `max(design_scale, ww×0.125)` capped at `CARD_MAX_WIDTH` (4× atlas = **508×700**). Hands and tricks stay **the same size**. Do not shrink tricks to force a geometry — a plus of hand-sized cards already fits `TABLE_*_HINT` (`span ≈ card×(2−o)`).
+
+Fullscreen must grow with the window. Do not reintroduce a 2× atlas stall or letterbox that freezes cards at 1600-size.
+
+## Trick compass (constraints that cost a day)
+
+Cards are **taller than wide**. N/S is the axis that fails first.
+
+| Math | E–W / N–S | E–N (what you see) | Do not |
+|------|-----------|--------------------|--------|
+| **Plus** `dh=w(1−o)/2` | overlap = `o` (center closed) | `(1+o)/2` ≈ **50–61%** | Treat 17% “axis” as the pile |
+| **Kiss** `dh=w(1−o)` | N–S = `h(2o−1)` → **gap** at o=0.22 | `o` ≈ 22% | Same full-arm on the tall axis |
+| **Hybrid** kiss E/W + plus N/S | N/S meet; E/W like kiss | corner sliver | Shrink to fit kiss `span=card×(3−2o)` |
+| **Pinwheel** plus + spin | N/S still meet | smaller slab | Spin without keeping N/S overlap |
+
+**Hard constraints (user-accepted):** full-size cards; **N and S must overlap** (painted sliver after corners). Atlas corners eat ~8% per edge — raw **5% widget overlap is a visual gap**. `o ≥ (2×corner+14px)/card`, cap **22%** so the top-left rank stays readable.
+
+Live game: `TRICK_LIVE_STYLES` in `layout.py` (set-2 winners **02, 03, 08–11, 13**). The compass is **view state, not `GameState`**: `TrickStyleBag` (pure) lives on the root via `begin_trick_style(layout)`, called from `play_card_animated` on the **first card of a trick** and stored in `layout.trick_style` until `clear_tricks`. Do not randomize per card or on resize, and do not put it back into `GameState`.
+
+Log the overlaps you actually placed — `trick_effective_overlaps(cw, ch, style)`, not `trick_overlap_fractions` (that is only the auto sliver and lies for every style).
+
+Pinwheel spin: S right, N left, W down, E up (`apply_trick_spin`).
+
+## How to change geometry (do this, not a play loop)
+
+1. Add/edit a named variant in `tools/preview_trick_cross.py`.
+2. `python -m tools.preview_trick_cross` → `Logs/trick_cross_previews/` + `00_contact_sheet.png`.
+3. User picks a **name**. Only then put it in `TRICK_LIVE_STYLES` / `trick_card_positions`.
+4. Restart the app (no hot reload). Confirm `trick_style …` and `place_tricks style=… same=True` in `Logs/game.log`.
+
+Headless tests do **not** catch: `Window` 0 at start, `pos_hint` vs pinned pos, Kivy handler wipe (`setup_game_logging` must re-attach the file handler after Kivy starts). Tests **do** catch: plus vs kiss N–S gap, table-at-origin South overlap, style bag cycling, every style vs table bounds / seat boxes / hand fans, style stability per trick.
+
+North clearance is the thin one: the N trick card and bot2's fan share a y band, and only ~16px of x separates them at 1600×1200. Widening the bot fan or `TABLE_HEIGHT_HINT` will break `test_trick_cross_clear_of_hand_fans`.
+
+## Failures already paid for — do not reintroduce
+
+- Animate in window space, then reparent into `table_layout` local space.
+- Cap cards at 2× atlas so fullscreen stays “tiny”.
+- Shrink trick cards so a kiss/cross “fits”; that opens a **center hole**.
+- Log `axis=22%` and call the job done while `cross_EN≈60%` (plus identity).
+- Restack all four cards when the current play lands.
+- Store the trick style in `GameState` (it is a view choice and broke domain/UI separation).

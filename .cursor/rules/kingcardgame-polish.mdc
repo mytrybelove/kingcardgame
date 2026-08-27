@@ -18,7 +18,8 @@ Keep free of King contract names, Russian rules prose, and `"player"`-as-human a
 | `Card`, suit/rank orders, formatting | `models/card.py` |
 | Deck deal/shuffle (parameterize later) | `models/deck.py` |
 | Phase machine / turn order core | `models/game_controller.py` |
-| Table geometry, hand fans | `layout.py` |
+| Table / card pixel math, trick styles | `layout.py` |
+| Seats, hands, tricks, table **marker** (sole owner) | `ui/playfield.py` |
 | Card widget, animations, theme, fonts, audio | `ui/card_widget.py`, `ui/animations.py`, `ui/theme.py`, `ui/fonts.py`, `audio/` |
 | Atlas builders | `tools/` only (Pillow; not runtime) |
 
@@ -42,8 +43,9 @@ Keep free of King contract names, Russian rules prose, and `"player"`-as-human a
 1. **Pure Python domain** must import without Kivy (tests / headless).
 2. **UI** may import domain; domain must not import UI.
 3. **Config** holds paths, seats, versions, catch rates — not widget trees.
-4. **KV** owns chrome layout; **Python** owns seat/trick/hand geometry (`layout.py`).
-5. Prefer one source of truth (`BOT_LEVELS`, `SEATS`, scoring scale). No duplicated constants.
+4. **KV** owns chrome layout; **Python** owns seat/trick/hand geometry (`layout.py` + `ui/playfield.py`).
+5. Prefer one source of truth (`BOT_LEVELS`, `SEATS`, scoring scale, `TRICK_LIVE_STYLES`). No duplicated constants.
+6. UI geometry: follow `.cursor/rules/kingcardgame-playfield.mdc` — do not rediscover table coords or trick overlap by trial.
 
 ## Scoring truth (compact scale)
 
@@ -59,6 +61,7 @@ Implemented in `rules/trick.py` — keep rules prose in sync:
 - [ ] Sound keys match `SoundManager.SOUNDS` (e.g. `shuffle`, not `card_shuffle`)
 - [ ] New UI → `ui/`; new rules math → `rules/`; persistence → `models/game_archive.py`
 - [ ] After game-over path changes: still call `archive_finished_match`
+- [ ] Archive order: stored and loaded **newest-first** (`load_games` sorts by `finished_at`, `append_finished_game` inserts at 0). Never add a second reversal — the old `data[::-1]` plus insert-at-0 scrambled history after the second match.
 - [ ] Foul replay: `load_deal` clears table; `rewind_contract` keeps prior totals
 - [ ] Run `python -m unittest test_game.py -v`
 - [ ] Do not commit secrets; history file under `data/` is local state
@@ -78,6 +81,7 @@ python -m pip install -r requirements.txt
 python main.py
 python -m unittest test_game.py -v
 python -m tools.slice_cards_atlas
+python -m tools.preview_trick_cross   # → Logs/trick_cross_previews/ (gitignored)
 ```
 
 Python **3.10+**; pinned runtime: see `requirements.txt`.

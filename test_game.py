@@ -580,6 +580,22 @@ class TestKingGameArchitecture(unittest.TestCase):
         self.assertLessEqual(start_x + total, right + 0.5)
         self.assertGreater(offsets[2] - offsets[1], offsets[1] - offsets[0])
 
+    def test_card_size_grows_until_seat_gap(self):
+        """Hand cards scale with window; trick cards use table size_hint."""
+        from layout import CARD_ASPECT, DESIGN_CARD_WIDTH, card_pixel_size
+
+        w, h = card_pixel_size(1000, 700)
+        self.assertAlmostEqual(w, DESIGN_CARD_WIDTH, delta=2.0)
+        self.assertAlmostEqual(h, w * CARD_ASPECT, places=5)
+
+    def test_font_for_box_tracks_widget(self):
+        """Caption size follows its box; design height keeps the design font."""
+        from layout import SEAT_FONT_SIZE, font_for_box
+
+        self.assertAlmostEqual(font_for_box(50, 50, SEAT_FONT_SIZE), SEAT_FONT_SIZE, places=5)
+        self.assertGreater(font_for_box(100, 50, SEAT_FONT_SIZE), SEAT_FONT_SIZE)
+        self.assertLess(font_for_box(25, 50, SEAT_FONT_SIZE), SEAT_FONT_SIZE)
+
     def test_hand_fan_positions_computed_once_per_hand(self):
         """Fan builder returns one (x,y) per card without needing per-card recalculation."""
         from layout import hand_fan_positions
@@ -601,18 +617,493 @@ class TestKingGameArchitecture(unittest.TestCase):
         self.assertEqual(len(bot), 4)
         self.assertLess(bot[0][0], bot[-1][0])
 
+    def test_trick_slots_compass_with_overlap(self):
+        """Plus: same size as hands, N-S/E-W sliver closes the center, no shrink."""
+        from layout import (
+            TRICK_OVERLAP_MAX,
+            TRICK_SEATS,
+            compute_layout,
+            table_trick_layout,
+            trick_adjacent_overlap,
+            trick_axis_overlap,
+            trick_overlap_fractions,
+        )
+
+        for ww, wh in ((1000.0, 700.0), (1600.0, 1200.0), (2566.0, 1914.0), (5120.0, 2880.0)):
+            f = compute_layout(ww, wh)
+            trick_size, pos = table_trick_layout(
+                f.table_width, f.table_height, f.card_width, f.card_height,
+            )
+            self.assertEqual(set(pos), set(TRICK_SEATS))
+            tcw, tch = trick_size
+            self.assertAlmostEqual(tcw, f.card_width, delta=0.5, msg=f"{ww} same width")
+            self.assertAlmostEqual(tch, f.card_height, delta=0.5, msg=f"{ww} same height")
+            self.assertAlmostEqual(pos["player"][0], pos["bot2"][0])
+            self.assertAlmostEqual(pos["bot1"][1], pos["bot3"][1])
+            o_w, o_h = trick_overlap_fractions(tcw, tch)
+            ns, ew = trick_axis_overlap(f.table_width, f.table_height, tcw, tch)
+            en_w, en_h = trick_adjacent_overlap(f.table_width, f.table_height, tcw, tch)
+            self.assertGreater(ns, 0.0, msg=f"{ww} no N-S hole")
+            self.assertGreater(ew, 0.0, msg=f"{ww} no E-W hole")
+            self.assertLessEqual(o_w, TRICK_OVERLAP_MAX + 0.001)
+            self.assertAlmostEqual(en_w / tcw, (1.0 + o_w) / 2.0, places=2, msg=f"{ww} plus E-N")
+            self.assertAlmostEqual(en_h / tch, (1.0 + o_h) / 2.0, places=2, msg=f"{ww} plus E-N h")
+
+    def test_trick_cross_en_overlap_is_half_plus(self):
+        """A plus that closes the center always piles E-N at (1+axis)/2."""
+        from layout import (
+            compute_layout,
+            table_trick_layout,
+            trick_adjacent_overlap,
+            trick_overlap_fractions,
+        )
+
+        f = compute_layout(1600, 1200)
+        (tcw, tch), _pos = table_trick_layout(
+            f.table_width, f.table_height, f.card_width, f.card_height,
+        )
+        o_w, o_h = trick_overlap_fractions(tcw, tch)
+        en_w, en_h = trick_adjacent_overlap(f.table_width, f.table_height, tcw, tch)
+        self.assertAlmostEqual(en_w / tcw, (1.0 + o_w) / 2.0, places=2)
+        self.assertAlmostEqual(en_h / tch, (1.0 + o_h) / 2.0, places=2)
+        self.assertGreater(en_w / tcw, 0.50)
+        self.assertLess(en_w / tcw, 0.65)
+
+    def test_trick_five_percent_is_a_visual_gap(self):
+        """Document why a raw 5% widget overlap fails: corners eat it."""
+        from layout import (
+            TRICK_OVERLAP_TARGET,
+            card_pixel_size,
+            trick_face_corner_px,
+            trick_overlap_fractions,
+        )
+
+        cw, ch = card_pixel_size(1600, 1200)
+        corner = trick_face_corner_px(cw, ch)
+        painted_if_5 = TRICK_OVERLAP_TARGET * ch - 2 * corner
+        self.assertLess(painted_if_5, 0.0, "5% of height is smaller than two corner radii")
+        o_w, o_h = trick_overlap_fractions(cw, ch)
+        self.assertGreater(o_h, TRICK_OVERLAP_TARGET)
+        self.assertGreater(o_w, TRICK_OVERLAP_TARGET)
+
+    def test_trick_compass_stays_inside_table(self):
+        """Every live style (and the default plus) must fit table_layout at any size."""
+        from layout import (
+            TRICK_LIVE_STYLES,
+            TRICK_SEATS,
+            compute_layout,
+            table_trick_layout,
+            trick_compass_span,
+            trick_effective_overlaps,
+        )
+
+        for ww, wh in ((1000, 700), (1600, 1200), (2566, 1914), (5120, 2880)):
+            f = compute_layout(ww, wh)
+            for style in (None,) + TRICK_LIVE_STYLES:
+                name = style.name if style else "plus_default"
+                trick_size, pos = table_trick_layout(
+                    f.table_width, f.table_height, f.card_width, f.card_height, style=style,
+                )
+                tcw, tch = trick_size
+                for seat in TRICK_SEATS:
+                    x, y = pos[seat]
+                    self.assertGreaterEqual(x, -0.5, msg=f"{ww}x{wh} {name} {seat} x")
+                    self.assertGreaterEqual(y, -0.5, msg=f"{ww}x{wh} {name} {seat} y")
+                    self.assertLessEqual(
+                        x + tcw, f.table_width + 0.5, msg=f"{ww}x{wh} {name} {seat} right",
+                    )
+                    self.assertLessEqual(
+                        y + tch, f.table_height + 0.5, msg=f"{ww}x{wh} {name} {seat} top",
+                    )
+            # A plus of hand-sized cards fits TABLE_*_HINT — no shrinking needed.
+            o_w, o_h = trick_effective_overlaps(f.card_width, f.card_height)
+            span_w, span_h = trick_compass_span(f.card_width, f.card_height, o_w, o_h)
+            self.assertLessEqual(span_w, f.table_width, msg=f"{ww}x{wh} plus width")
+            self.assertLessEqual(span_h, f.table_height, msg=f"{ww}x{wh} plus height")
+
+    def test_trick_cards_match_hand_size(self):
+        """Hands and trick cards use one size — the table plus does not shrink."""
+        from layout import layout_snapshot
+
+        for ww, wh in ((1000, 700), (1600, 1200), (2566, 1914), (5120, 2880)):
+            snap = layout_snapshot(ww, wh)
+            self.assertAlmostEqual(
+                snap["trick_size"][0], snap["card_size"][0], delta=0.5, msg=f"{ww} width",
+            )
+            self.assertAlmostEqual(
+                snap["trick_size"][1], snap["card_size"][1], delta=0.5, msg=f"{ww} height",
+            )
+
+    def test_trick_live_styles_ns_overlap_and_full_size(self):
+        """Accepted visual-test styles: full-size cards, painted N-S sliver, no center hole."""
+        from layout import (
+            TRICK_LIVE_STYLES,
+            compute_layout,
+            table_trick_layout,
+            trick_axis_overlap,
+            trick_face_corner_px,
+        )
+
+        # The user-approved set (visual-test winners 02, 03, 08–11, 13).
+        self.assertEqual(len(TRICK_LIVE_STYLES), 7)
+        for style in TRICK_LIVE_STYLES:
+            self.assertIn(style.kind, {"plus", "hybrid"})
+            self.assertLessEqual(style.overlap_w, 0.35, msg=f"{style.name} rank must stay readable")
+        for ww, wh in ((1000, 700), (1600, 1200), (2566, 1914), (5120, 2880)):
+            f = compute_layout(ww, wh)
+            corner = trick_face_corner_px(f.card_width, f.card_height)
+            for style in TRICK_LIVE_STYLES:
+                (tcw, tch), _pos = table_trick_layout(
+                    f.table_width, f.table_height, f.card_width, f.card_height, style=style,
+                )
+                self.assertAlmostEqual(tcw, f.card_width, delta=0.5, msg=f"{style.name} width")
+                self.assertAlmostEqual(tch, f.card_height, delta=0.5, msg=f"{style.name} height")
+                ns, _ew = trick_axis_overlap(
+                    f.table_width, f.table_height, tcw, tch, style=style,
+                )
+                self.assertGreater(ns, 0.0, msg=f"{style.name} @{ww} N-S must meet")
+                # Rounded corners eat ~8% per edge: the sliver must still be painted.
+                self.assertGreater(
+                    ns - 2 * corner, 0.0, msg=f"{style.name} @{ww} N-S sliver is corner-only",
+                )
+
+    def test_trick_style_bag_cycles_all_before_repeat(self):
+        """TrickStyleBag draws all seven once, then reshuffles (pure — no GameState)."""
+        import random
+
+        from layout import TRICK_LIVE_STYLES, TrickStyleBag
+
+        bag = TrickStyleBag(rng=random.Random(7))
+        first = [bag.draw().name for _ in range(len(TRICK_LIVE_STYLES))]
+        self.assertEqual(sorted(first), sorted(s.name for s in TRICK_LIVE_STYLES))
+        self.assertEqual(bag.remaining, 0)
+        second = [bag.draw().name for _ in range(len(TRICK_LIVE_STYLES))]
+        self.assertEqual(sorted(second), sorted(first))
+
+    def test_trick_style_is_ui_state_not_game_state(self):
+        """The compass is a view choice — GameState must not carry it."""
+        from models.game_state import GameState
+
+        state = GameState()
+        self.assertFalse(hasattr(state, "trick_style"))
+        self.assertFalse(hasattr(state, "draw_trick_style"))
+
+    def test_trick_style_stays_put_until_table_is_cleared(self):
+        """One style per trick: stable on every read (resize), reset by clear_tricks."""
+        from ui.playfield import begin_trick_style, clear_tricks, live_trick_style
+
+        class FakeRoot:
+            def __init__(self):
+                self.children = []
+                self.trick_style = None
+                self.trick_style_bag = None
+
+        root = FakeRoot()
+        self.assertIsNone(live_trick_style(root))
+        drawn = begin_trick_style(root)
+        for _ in range(5):
+            self.assertIs(live_trick_style(root), drawn)
+        clear_tricks(root)
+        self.assertIsNone(live_trick_style(root))
+        # Bag survives the clear so the next trick keeps cycling, not reshuffling.
+        self.assertIsNotNone(root.trick_style_bag)
+
+    def test_trick_cross_clear_of_hand_fans(self):
+        """No live style may land a trick card on top of a hand fan."""
+        from layout import (
+            TRICK_LIVE_STYLES,
+            hand_card_window_rects,
+            rects_overlap,
+            trick_cross_window_rects,
+        )
+
+        for ww, wh in ((1000, 700), (1600, 1200), (2566, 1914), (5120, 2880)):
+            hands = hand_card_window_rects(ww, wh)
+            for style in (None,) + TRICK_LIVE_STYLES:
+                name = style.name if style else "plus_default"
+                cross = trick_cross_window_rects(ww, wh, style=style)
+                for trick_seat, (tx, ty, tw, th) in cross.items():
+                    for hand_seat, rects in hands.items():
+                        for hx, hy, hw, hh in rects:
+                            self.assertFalse(
+                                rects_overlap(tx, ty, tw, th, hx, hy, hw, hh),
+                                msg=(
+                                    f"{ww}x{wh} {name}: trick {trick_seat} "
+                                    f"overlaps {hand_seat} hand"
+                                ),
+                            )
+
+    def test_hand_cards_grow_to_2x_on_fullscreen_resize(self):
+        """Resize must grow hand cards well past the old 2× atlas stall."""
+        from layout import CARD_MAX_WIDTH, card_pixel_size
+
+        w_hd, _ = card_pixel_size(1600, 1200)
+        w_fs, _ = card_pixel_size(5120, 2880)
+        self.assertAlmostEqual(w_hd, 200.0, delta=2.0)
+        self.assertGreater(w_fs, w_hd * 1.5)
+        self.assertAlmostEqual(w_fs, CARD_MAX_WIDTH, delta=1.0)
+
+    def test_card_size_caps_at_atlas(self):
+        """Cards scale with window up to CARD_MAX_WIDTH (4× atlas)."""
+        from layout import CARD_MAX_WIDTH, card_pixel_size, layout_scale
+
+        w, _h = card_pixel_size(1600, 1200)
+        self.assertAlmostEqual(layout_scale(1600, 1200), 1.6, places=4)
+        self.assertAlmostEqual(w, 200.0, delta=2.0)
+        w_fs, h_fs = card_pixel_size(5120, 2880)
+        self.assertAlmostEqual(w_fs, CARD_MAX_WIDTH, delta=1.0)
+        self.assertGreater(h_fs, 350.0)
+        w_design, _ = card_pixel_size(1000, 700)
+        self.assertAlmostEqual(w_design, 125.0, delta=1.0)
+
+    def test_trick_cross_centered_in_table(self):
+        """Compass is symmetric about table center (N/S share x, E/W share y)."""
+        from layout import TRICK_SEATS, layout_snapshot
+
+        for ww, wh in ((1600, 1200), (5120, 2880)):
+            snap = layout_snapshot(ww, wh)
+            tcx, tcy = snap["table_center"]
+            centers = {}
+            for seat in TRICK_SEATS:
+                x, y, w, h = snap["trick_cross"][seat]
+                centers[seat] = (x + w / 2.0, y + h / 2.0)
+            self.assertAlmostEqual(centers["player"][0], tcx, delta=2.0, msg=f"{ww} S x")
+            self.assertAlmostEqual(centers["bot2"][0], tcx, delta=2.0, msg=f"{ww} N x")
+            self.assertAlmostEqual(centers["bot1"][1], tcy, delta=2.0, msg=f"{ww} W y")
+            self.assertAlmostEqual(centers["bot3"][1], tcy, delta=2.0, msg=f"{ww} E y")
+            mx = sum(c[0] for c in centers.values()) / 4.0
+            my = sum(c[1] for c in centers.values()) / 4.0
+            self.assertAlmostEqual(mx, tcx, delta=2.0)
+            self.assertAlmostEqual(my, tcy, delta=2.0)
+
+    def test_trick_cross_clear_of_seat_widgets(self):
+        """Window trick rects must not overlap seat avatar boxes (catches South overlap)."""
+        from layout import (
+            SEATS_LAYOUT,
+            TRICK_LIVE_STYLES,
+            rects_overlap,
+            seat_pixel_rect,
+            trick_cross_window_rects,
+        )
+
+        for ww, wh in ((1000, 700), (1600, 1200), (2566, 1914), (5120, 2880)):
+            for style in (None,) + TRICK_LIVE_STYLES:
+                name = style.name if style else "plus_default"
+                cross = trick_cross_window_rects(ww, wh, style=style)
+                for trick_seat, (tx, ty, tw, th) in cross.items():
+                    for seat in SEATS_LAYOUT:
+                        sx, sy, sw, sh = seat_pixel_rect(seat, ww, wh)
+                        self.assertFalse(
+                            rects_overlap(tx, ty, tw, th, sx, sy, sw, sh, margin=4.0),
+                            msg=f"{ww}x{wh} {name}: trick {trick_seat} overlaps seat {seat}",
+                        )
+
+    def test_live_table_box_uses_compute_layout_not_widget_origin(self):
+        """Trick math must ignore a stuck table_layout at (0,0) — compute_layout owns the box."""
+        from layout import compute_layout, live_table_box
+
+        class _Table:
+            x = 0.0
+            y = 0.0
+            width = 704.0
+            height = 576.0
+
+        f = compute_layout(1600, 1200)
+        tx, ty, tw, th = live_table_box(_Table(), 1600, 1200)
+        self.assertAlmostEqual(tx, f.table_x, delta=1.0)
+        self.assertAlmostEqual(ty, f.table_y, delta=1.0)
+        self.assertAlmostEqual(tw, f.table_width, delta=1.0)
+        self.assertAlmostEqual(th, f.table_height, delta=1.0)
+
+    def test_apply_table_layout_geometry_clears_hints(self):
+        """Pinning the table must clear size_hint/pos_hint so FloatLayout cannot reset to (0,0)."""
+        from layout import apply_table_layout_geometry, compute_layout
+
+        class _Table:
+            def __init__(self):
+                self.pos_hint = {"x": 0.28, "y": 0.30}
+                self.size_hint = (0.44, 0.48)
+                self.x = 0.0
+                self.y = 0.0
+                self.width = 1.0
+                self.height = 1.0
+
+            @property
+            def pos(self):
+                return (self.x, self.y)
+
+            @pos.setter
+            def pos(self, value):
+                self.x, self.y = value
+
+            @property
+            def size(self):
+                return (self.width, self.height)
+
+            @size.setter
+            def size(self, value):
+                self.width, self.height = value
+
+        table = _Table()
+        f = compute_layout(1600, 1200)
+        box = apply_table_layout_geometry(table, 1600, 1200)
+        self.assertEqual(table.pos_hint, {})
+        self.assertEqual(table.size_hint, (None, None))
+        self.assertAlmostEqual(table.x, f.table_x, delta=1.0)
+        self.assertAlmostEqual(table.y, f.table_y, delta=1.0)
+        self.assertEqual(box, f.table_box)
+
+    def test_trick_at_unpositioned_table_overlaps_south_seat(self):
+        """Documents runtime bug: table_layout at (0,0) places trick on South seat."""
+        from layout import compute_layout, rects_overlap, seat_pixel_rect, trick_card_positions
+
+        ww, wh = 1600, 1200
+        f = compute_layout(ww, wh)
+        trick_size = (f.card_width, f.card_height)
+        lx, ly = trick_card_positions(f.table_width, f.table_height, *trick_size)["player"]
+        sx, sy, sw, sh = seat_pixel_rect("player", ww, wh)
+        # Bug: parent table never moved from origin — local pos == window pos.
+        self.assertTrue(
+            rects_overlap(lx, ly, trick_size[0], trick_size[1], sx, sy, sw, sh, margin=4.0),
+            "unpositioned table reproduces South overlap",
+        )
+        wx, wy = f.table_x + lx, f.table_y + ly
+        self.assertFalse(
+            rects_overlap(wx, wy, trick_size[0], trick_size[1], sx, sy, sw, sh, margin=4.0),
+            "synced table origin clears South seat",
+        )
+
+    def test_layout_headless_limits(self):
+        """Document what unit tests cannot catch — Kivy layout timing and widget state."""
+        # Covered headlessly: card scale math, table box fractions, compass geometry,
+        # trick-vs-hand size parity, seat overlap vs computed rects, resize recomputation,
+        # table-at-origin vs synced-origin overlap regression.
+        # Not covered without a Kivy harness: pos_hint vs explicit pos on FloatLayout,
+        # animation using window coords while trick children use parent-local coords,
+        # one-frame gap before reflow_table_trick_cards runs.
+        from layout import layout_snapshot
+
+        self.assertIn("trick_cross", layout_snapshot(1600, 1200))
+
+    def test_player_hand_clears_south_seat(self):
+        """South fan sits at PLAYER_HAND_Y with x right of the avatar box."""
+        from layout import (
+            PLAYER_HAND_Y,
+            SEATS_LAYOUT,
+            SEAT_WIDGET,
+            hand_fan_positions,
+            player_hand_bounds,
+        )
+        from models.card import Card
+
+        ww, wh = 1000.0, 700.0
+        cards = [Card("7", "spades"), Card("8", "hearts"), Card("9", "clubs")]
+        positions = hand_fan_positions("player", cards, ww, wh, suit_gaps=True)
+        hand_y = wh * PLAYER_HAND_Y
+        left, _right = player_hand_bounds(ww)
+        seat_right = ww * (SEATS_LAYOUT["player"].x + SEAT_WIDGET.width)
+        self.assertTrue(all(abs(y - hand_y) < 0.01 for _, y in positions))
+        self.assertGreaterEqual(positions[0][0], left - 0.5)
+        self.assertGreater(left, seat_right)
+
+    def test_layout_controller_window_sizes(self):
+        """LayoutFrame: UI scale grows; cards cap at CARD_MAX_WIDTH (4× atlas)."""
+        from layout import (
+            CARD_MAX_WIDTH,
+            PLAYER_HAND_Y,
+            compute_layout,
+            layout_scale,
+            layout_snapshot,
+        )
+
+        design = layout_snapshot(1000, 700)
+        hd = layout_snapshot(1600, 1200)
+        retina = layout_snapshot(5120, 2880)
+
+        self.assertAlmostEqual(layout_scale(1000, 700), 1.0)
+        self.assertAlmostEqual(layout_scale(1600, 1200), 1.6)
+        self.assertAlmostEqual(layout_scale(5120, 2880), 2880 / 700, places=2)
+
+        self.assertFalse(design["letterboxed"])
+        self.assertFalse(hd["letterboxed"])
+        self.assertFalse(retina["letterboxed"])
+
+        # Full window is always the playfield — no letterbox shrink on fullscreen.
+        self.assertEqual(retina["playfield"], (0.0, 0.0, 5120.0, 2880.0))
+
+        # Cards cap at atlas; chrome scale keeps growing.
+        self.assertAlmostEqual(design["card_size"][0], 125.0, delta=1.0)
+        self.assertAlmostEqual(hd["card_size"][0], 200.0, delta=2.0)
+        self.assertAlmostEqual(retina["card_size"][0], CARD_MAX_WIDTH, delta=1.0)
+        self.assertGreater(retina["status_font"], hd["status_font"])
+        self.assertGreater(hd["scale"], design["scale"])
+
+        f_hd = compute_layout(1600, 1200)
+        f_rt = compute_layout(5120, 2880)
+        self.assertGreater(f_rt.table_width, f_hd.table_width)
+        self.assertAlmostEqual(hd["player_hand_y"], 1200 * PLAYER_HAND_Y, delta=1.0)
+
+    def test_layout_controller_cache(self):
+        """compute_layout caches per rounded window size."""
+        from layout import compute_layout, invalidate_layout_cache
+
+        invalidate_layout_cache()
+        a = compute_layout(1600, 1200)
+        b = compute_layout(1600, 1200)
+        self.assertIs(a, b)
+        invalidate_layout_cache()
+
+    def test_hand_positions_inside_window(self):
+        """Hands stay within window bounds at fullscreen."""
+        from layout import hand_fan_positions
+        from models.card import Card
+
+        cards = [Card("7", "spades"), Card("8", "spades"), Card("9", "hearts")]
+        ww, wh = 5120.0, 2880.0
+        positions = hand_fan_positions("player", cards, ww, wh, suit_gaps=True)
+        for x, y in positions:
+            self.assertGreaterEqual(x, 0.0)
+            self.assertLessEqual(x, ww)
+            self.assertGreaterEqual(y, 0.0)
+            self.assertLessEqual(y, wh)
+
+    def test_seat_and_table_inside_window(self):
+        """Table zone and seats stay inside the window at every test size."""
+        from layout import SEATS_LAYOUT, layout_snapshot, seat_pixel_pos, seat_pixel_size
+
+        for ww, wh in ((1000, 700), (1600, 1200), (5120, 2880)):
+            snap = layout_snapshot(ww, wh)
+            tx, ty, tw, th = snap["table"]
+            self.assertGreaterEqual(tx, 0.0)
+            self.assertGreaterEqual(ty, 0.0)
+            self.assertLessEqual(tx + tw, ww + 0.5)
+            self.assertLessEqual(ty + th, wh + 0.5)
+            sw, sh = seat_pixel_size(ww, wh)
+            for seat in SEATS_LAYOUT:
+                sx, sy = seat_pixel_pos(seat, ww, wh)
+                self.assertGreaterEqual(sx, 0.0)
+                self.assertGreaterEqual(sy, 0.0)
+                self.assertLessEqual(sx + sw, ww + 0.5)
+                self.assertLessEqual(sy + sh, wh + 0.5)
+
+    def test_status_font_scales_with_window(self):
+        """Status type grows with window height."""
+        from layout import STATUS_FONT_SIZE, status_font_size
+
+        self.assertAlmostEqual(status_font_size(1000, 700), STATUS_FONT_SIZE, places=4)
+        self.assertGreater(status_font_size(2000, 1400), STATUS_FONT_SIZE)
+        self.assertGreater(status_font_size(5120, 2880), status_font_size(1600, 1200))
+
     def test_seat_layout_records(self):
-        """Seat and trick layout are typed records, not leftover image dicts."""
-        from layout import SEATS_LAYOUT, TRICK_SLOTS, SeatLayout, TrickSlot
+        """Seat layout is a typed record, not a leftover image dict."""
+        from layout import TRICK_SEATS, SEATS_LAYOUT, SeatLayout
 
         self.assertEqual(set(SEATS_LAYOUT), {"player", "bot1", "bot2", "bot3"})
-        for seat, layout in SEATS_LAYOUT.items():
+        self.assertEqual(set(TRICK_SEATS), set(SEATS_LAYOUT))
+        for layout in SEATS_LAYOUT.values():
             self.assertIsInstance(layout, SeatLayout)
             self.assertIn("x", layout.pos_hint())
             self.assertTrue(layout.name)
-        for seat, slot in TRICK_SLOTS.items():
-            self.assertIsInstance(slot, TrickSlot)
-            self.assertEqual(set(slot.pos_hint()), {"x", "y"})
 
     def test_rules_popup_predefined_text(self):
         """Rules copy lives in king_rules; RulesPopup is a thin UI shell."""
@@ -756,17 +1247,51 @@ class TestKingGameArchitecture(unittest.TestCase):
                 path=path,
                 finished_at=datetime(2026, 8, 22, 9, 0),
             )
+            append_finished_game(
+                {"player": 1, "bot1": 1, "bot2": 1, "bot3": 1},
+                [],
+                path=path,
+                finished_at=datetime(2026, 8, 23, 10, 0),
+            )
             games = load_games(path)
-            self.assertEqual(len(games), 2)
-            self.assertEqual(games[0]["finished_at"], "2026-08-22 09:00")
-            self.assertEqual(games[1]["finished_at"], "2026-08-21 11:22")
-            self.assertEqual(games[1]["scores"], [4, -2, 0, -2])
-            restored = record_tricks_for_ui(games[1])
+            self.assertEqual(len(games), 3)
+            self.assertEqual(
+                [g["finished_at"] for g in games],
+                ["2026-08-23 10:00", "2026-08-22 09:00", "2026-08-21 11:22"],
+            )
+            self.assertEqual(games[2]["scores"], [4, -2, 0, -2])
+            restored = record_tricks_for_ui(games[2])
             self.assertEqual(restored[0]["cards"][0], Card("A", "spades"))
 
             from models.game_archive import total_scores_by_seat
 
-            self.assertEqual(total_scores_by_seat(games), [4, -2, 0, -2])
+            self.assertEqual(total_scores_by_seat(games), [5, -1, 1, -1])
+
+    def test_game_archive_load_repairs_scrambled_file(self):
+        """A pickle written by the old reverse+insert-0 bug still loads newest-first."""
+        import tempfile
+        from datetime import datetime
+        from pathlib import Path
+
+        from models.game_archive import load_games, make_game_record, save_games
+
+        zero = {"player": 0, "bot1": 0, "bot2": 0, "bot3": 0}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "games_history.pkl"
+            # File order after the third append of the old bug: newest, oldest, middle.
+            save_games(
+                [
+                    make_game_record(zero, [], finished_at=datetime(2026, 8, 22, 9, 0)),
+                    make_game_record(zero, [], finished_at=datetime(2026, 8, 20, 9, 0)),
+                    make_game_record(zero, [], finished_at=datetime(2026, 8, 21, 9, 0)),
+                ],
+                path,
+            )
+            games = load_games(path)
+            self.assertEqual(
+                [g["finished_at"] for g in games],
+                ["2026-08-22 09:00", "2026-08-21 09:00", "2026-08-20 09:00"],
+            )
 
     def test_trick_history_contract_headers(self):
         """Every block of eight tricks maps to the matching KingContract title."""

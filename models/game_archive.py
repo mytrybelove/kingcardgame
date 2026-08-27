@@ -97,8 +97,18 @@ def make_game_record(
     }
 
 
+def _finished_at_key(record: Any) -> str:
+    if isinstance(record, dict):
+        return str(record.get("finished_at", ""))
+    return ""
+
+
 def load_games(path: Path | None = None) -> list[dict]:
-    """Load the archive list; missing/corrupt files yield an empty list."""
+    """Load the archive newest match first; missing/corrupt files yield an empty list.
+
+    Sorting by ``finished_at`` (zero-padded, so lexicographic == chronological) also
+    repairs files written by the earlier double-reversal, which scrambled the order.
+    """
     file_path = path or GAMES_HISTORY_FILE
     if not file_path.exists():
         return []
@@ -109,7 +119,7 @@ def load_games(path: Path | None = None) -> list[dict]:
         return []
     if not isinstance(data, list):
         return []
-    return data
+    return sorted(data, key=_finished_at_key, reverse=True)
 
 
 def save_games(games: list[dict], path: Path | None = None) -> Path:
@@ -129,7 +139,11 @@ def append_finished_game(
     finished_at: datetime | None = None,
     seat_names: dict[str, str] | None = None,
 ) -> dict:
-    """Append one finished match and persist. Newest games stay at the front."""
+    """Append one finished match and persist. Newest games stay at the front.
+
+    ``load_games`` already returns newest-first, so insert at the front and store
+    that same order. Do not reverse in one place and insert-at-front in the other.
+    """
     record = make_game_record(
         scores,
         tricks,

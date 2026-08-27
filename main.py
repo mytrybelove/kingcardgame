@@ -1,8 +1,16 @@
 """Application entry point: Kivy window setup and KingGameApp (KingCardGame)."""
 
 import os
+import platform
+import sys
 
-os.environ["KIVY_GL_BACKEND"] = "angle_sdl2"
+# Intel Macs (and this project's Kivy wheel) need native OpenGL via SDL2.
+# Forcing ANGLE breaks window creation ("Could not initialize OpenGL / GLES library").
+# Apple Silicon can still opt into ANGLE when useful.
+if sys.platform == "darwin" and platform.machine() == "arm64":
+    os.environ.setdefault("KIVY_GL_BACKEND", "angle_sdl2")
+else:
+    os.environ.pop("KIVY_GL_BACKEND", None)
 
 from kivy import Config
 from kivy.app import App
@@ -32,9 +40,14 @@ class KingGameApp(App):
         Window.clearcolor = theme_manager.theme.felt
         from ui.fonts import ensure_suit_font
 
-        logging.info("Application started")
         ensure_suit_font()
         return KingGameLayout()
+
+    def on_start(self):
+        from config import setup_game_logging
+
+        setup_game_logging()
+        logging.info("App on_start window=%sx%s", int(Window.width), int(Window.height))
 
 
 if __name__ == "__main__":
