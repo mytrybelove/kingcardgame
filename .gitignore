@@ -18,7 +18,14 @@ data/*.pkl
 Thumbs.db
 Desktop.ini
 .DS_Store
+*.lnk
+
+# Local one-off scripts / shortcuts (typo-named cache cleaners, desktop links)
+ClearCashe.ps1
 
 # Kivy / build debris
 *.pyc
 .cache/
+
+# Trick-cross preview dumps (tools/preview_trick_cross.py)
+Logs/trick_cross_previews/

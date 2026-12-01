@@ -4,7 +4,14 @@ from models.card import Card
 from models.deck import KingDeck
 from models.game_controller import GameController, Phase
 from models.game_state import GameState
-from rules.trick import legal_moves, evaluate_trick, calculate_scores, KingContract
+from rules.trick import (
+    legal_moves,
+    evaluate_trick,
+    calculate_scores,
+    KingContract,
+    scoring_material_remains,
+    contract_round_over,
+)
 from ai.bot import choose_card, classify_player_moves
 
 
@@ -198,6 +205,105 @@ class TestKingGameArchitecture(unittest.TestCase):
         state.reset_match()
         self.assertTrue(all(v == 0 for v in state.scores.values()))
         self.assertEqual(state.current_round_index, 0)
+
+    def test_scoring_material_remains_helpers(self):
+        """Early-end contracts look only at remaining hands; tricks/total always continue."""
+        empty = {seat: [] for seat in ("player", "bot1", "bot2", "bot3")}
+        with_king = {
+            "player": [Card("K", "hearts")],
+            "bot1": [Card("7", "spades")],
+            "bot2": [],
+            "bot3": [],
+        }
+        with_heart = {
+            "player": [Card("9", "hearts")],
+            "bot1": [Card("7", "spades")],
+            "bot2": [],
+            "bot3": [],
+        }
+        with_boy = {
+            "player": [Card("J", "clubs")],
+            "bot1": [],
+            "bot2": [],
+            "bot3": [],
+        }
+        with_girl = {
+            "player": [Card("Q", "diamonds")],
+            "bot1": [],
+            "bot2": [],
+            "bot3": [],
+        }
+
+        self.assertTrue(scoring_material_remains(with_king, "MINUS_KING"))
+        self.assertFalse(scoring_material_remains(empty, "PLUS_KING"))
+        self.assertTrue(scoring_material_remains(with_heart, "MINUS_HEARTS"))
+        self.assertFalse(scoring_material_remains(empty, "PLUS_HEARTS"))
+        self.assertTrue(scoring_material_remains(with_boy, "MINUS_BOYS"))
+        self.assertFalse(scoring_material_remains(empty, "PLUS_BOYS"))
+        self.assertTrue(scoring_material_remains(with_girl, "MINUS_GIRLS"))
+        self.assertFalse(scoring_material_remains(empty, "PLUS_GIRLS"))
+        # No early end for these — material check stays True.
+        self.assertTrue(scoring_material_remains(empty, "MINUS_TRICKS"))
+        self.assertTrue(scoring_material_remains(empty, "PLUS_LAST_TWO"))
+        self.assertTrue(scoring_material_remains(empty, "MINUS_TOTAL"))
+
+        self.assertTrue(contract_round_over(empty, "MINUS_KING", 1))
+        self.assertFalse(contract_round_over(with_king, "MINUS_KING", 1))
+        self.assertTrue(contract_round_over(with_king, "MINUS_KING", 8))
+
+    def test_clear_trick_ends_early_after_king(self):
+        """MINUS_KING finishes as soon as K♥ has been played, before trick 8."""
+        state = GameState()
+        state.current_round_index = list(KingContract).index(KingContract.MINUS_KING)
+        state.load_deal([
+            [Card("K", "hearts"), Card("7", "spades")],
+            [Card("8", "clubs"), Card("9", "clubs")],
+            [Card("10", "clubs"), Card("J", "clubs")],
+            [Card("Q", "clubs"), Card("A", "clubs")],
+        ])
+        state.play_card("player", Card("K", "hearts"))
+        state.play_card("bot1", Card("8", "clubs"))
+        state.play_card("bot2", Card("10", "clubs"))
+        state.play_card("bot3", Card("Q", "clubs"))
+        self.assertEqual(state.process_trick_end(), "player")
+        self.assertEqual(state.scores["player"], -16)
+        self.assertEqual(state.trick_count, 1)
+        self.assertTrue(state.clear_trick())
+        self.assertEqual(state.current_round_index, list(KingContract).index(KingContract.MINUS_KING) + 1)
+
+    def test_clear_trick_ends_early_when_hearts_gone(self):
+        """Hearts contract ends once no hearts remain in hands."""
+        state = GameState()
+        state.current_round_index = list(KingContract).index(KingContract.MINUS_HEARTS)
+        state.load_deal([
+            [Card("A", "hearts"), Card("7", "spades")],
+            [Card("8", "spades"), Card("9", "spades")],
+            [Card("10", "spades"), Card("J", "spades")],
+            [Card("Q", "spades"), Card("K", "spades")],
+        ])
+        state.play_card("player", Card("A", "hearts"))
+        state.play_card("bot1", Card("8", "spades"))
+        state.play_card("bot2", Card("10", "spades"))
+        state.play_card("bot3", Card("Q", "spades"))
+        self.assertEqual(state.process_trick_end(), "player")
+        self.assertEqual(state.scores["player"], -2)
+        self.assertTrue(state.clear_trick())
+
+    def test_clear_trick_does_not_end_early_for_tricks_contract(self):
+        """MINUS_TRICKS always runs all eight tricks."""
+        state = GameState()
+        state.load_deal([
+            [Card("7", "spades")],
+            [Card("8", "spades")],
+            [Card("9", "spades")],
+            [Card("10", "spades")],
+        ])
+        state.play_card("player", Card("7", "spades"))
+        state.play_card("bot1", Card("8", "spades"))
+        state.play_card("bot2", Card("9", "spades"))
+        state.play_card("bot3", Card("10", "spades"))
+        state.process_trick_end()
+        self.assertFalse(state.clear_trick())
 
     def test_load_deal_clears_fouled_trick(self):
         """Foul replay deals again without clear_trick; leftover table must not block the lead."""

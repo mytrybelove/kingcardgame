@@ -1,6 +1,6 @@
 from config import BOT_LEVELS, PLAYER_MODES, SEATS, logging
 from models.card import Card
-from rules.trick import KingContract, calculate_scores, evaluate_trick
+from rules.trick import KingContract, calculate_scores, contract_round_over, evaluate_trick
 
 
 class GameState:
@@ -134,10 +134,21 @@ class GameState:
         return winner_seat
 
     def clear_trick(self) -> bool:
-        """Reset table; return True after the 8th trick of a contract."""
+        """Reset table; return True when the contract is finished.
+
+        Ends after 8 tricks, or earlier for king/hearts/boys/girls once every
+        scoring card has left the hands.
+        """
         self.table.clear()
         self.lead_suit = None
-        if self.trick_count >= 8:
+        if contract_round_over(self.hands, self.current_contract, self.trick_count):
+            logging.info(
+                "contract_over round=%s trick=%s/8 contract=%s early=%s",
+                self.current_round_index + 1,
+                self.trick_count,
+                self.current_contract.name,
+                self.trick_count < 8,
+            )
             self.current_round_index += 1
             return True
         return False

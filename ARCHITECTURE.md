@@ -17,12 +17,19 @@ rules/                  King rules text + math (no UI widgets)
   trick.py              legal_moves, evaluate_trick, calculate_scores
 
 ai/                     Bot choosers + player hints
+  bot.py                Difficulty tiers + hint classification
+  match_sim.py          Headless full-match runner (score studies)
+  score_anova.py        One-way ANOVA helpers (stdlib)
 ui/                     Kivy widgets, popups, animations, theme
 audio/                  SoundManager
-tools/                  Offline atlas builders (Pillow)
-data/                   games_history.pkl
+tools/                  Offline atlas builders / trick previews (Pillow)
+data/                   Local games_history.pkl (gitignored)
 kinggame.kv             Widget trees / chrome
-test_game.py            Unit tests
+test_game.py            Fast unit tests
+test_bot_score_distribution.py  Long Monte Carlo + ANOVA
 ```
 
-Project folder / suggested remote name: **KingCardGame** / `kingcardgame`.
+Scoring note: king / hearts / boys / girls contracts may end before the 8th trick
+once every scoring card has left the hands (`rules.trick.contract_round_over`).
+
+Project folder / suggested GitHub repo name: **KingCardGame** / `kingcardgame`.

@@ -7,7 +7,8 @@ import sys
 # Intel Macs (and this project's Kivy wheel) need native OpenGL via SDL2.
 # Forcing ANGLE breaks window creation ("Could not initialize OpenGL / GLES library").
 # Apple Silicon can still opt into ANGLE when useful.
-if sys.platform == "darwin" and platform.machine() == "arm64":
+# print(sys.platform ,platform.machine() )
+if sys.platform in ['win32',"darwin"] and platform.machine() in ['AMD64',"arm64"]:
     os.environ.setdefault("KIVY_GL_BACKEND", "angle_sdl2")
 else:
     os.environ.pop("KIVY_GL_BACKEND", None)

@@ -1,10 +1,18 @@
 # KingCardGame — Кинг (Kivy)
 #
-# Runtime: Python 3.10+ (developed on 3.10.4)
-# Install:  python -m pip install -r requirements.txt
-# Run:      python main.py
-# Tests:    python -m unittest test_game.py -v
-# Atlases:  python -m tools.slice_cards_atlas   (needs Pillow)
+# Runtime: Python 3.10+ (3.11 recommended)
+#
+# Setup (from repo root):
+#   python -m venv .venv
+#   # Windows:  .venv\Scripts\activate
+#   # Unix:     source .venv/bin/activate
+#   python -m pip install -r requirements.txt
+#
+#   python main.py
+#   python -m unittest test_game.py -v
+#   python -m tools.slice_cards_atlas   (needs Pillow)
+#
+# VS Code / Cursor: activate the project .venv (see .vscode/settings.json).
 
 kivy==2.3.1
 

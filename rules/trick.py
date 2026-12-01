@@ -2,7 +2,12 @@
 
 Compact scale used by this build: tricks 2, hearts 2, boys (J/K) 4,
 queens 8, king of hearts 16, last two tricks 8 each.
+
+Some contracts may end before the 8th trick once every scoring card is gone:
+king, hearts, boys, girls (plus and minus).
 """
+
+from __future__ import annotations
 
 from models.card import Card
 from rules.king_rules import KingContract
@@ -13,9 +18,66 @@ __all__ = [
     "calculate_scores",
     "KingContract",
     "HEARTS_LEAD_CONTRACTS",
+    "EARLY_END_CONTRACTS",
+    "scoring_material_remains",
+    "contract_round_over",
 ]
 
 HEARTS_LEAD_CONTRACTS = ("MINUS_HEARTS", "MINUS_KING", "MINUS_TOTAL", "PLUS_TOTAL")
+
+# Contracts that stop as soon as no further scoring cards remain in hands.
+EARLY_END_CONTRACTS = (
+    "MINUS_HEARTS",
+    "PLUS_HEARTS",
+    "MINUS_BOYS",
+    "PLUS_BOYS",
+    "MINUS_GIRLS",
+    "PLUS_GIRLS",
+    "MINUS_KING",
+    "PLUS_KING",
+)
+
+
+def _contract_name(current_contract: str | KingContract) -> str:
+    if hasattr(current_contract, "name"):
+        return current_contract.name
+    return str(current_contract)
+
+
+def scoring_material_remains(
+    hands: dict[str, list[Card]],
+    current_contract: str | KingContract,
+) -> bool:
+    """True if remaining hands still hold cards that can score under this contract.
+
+    For contracts without early-end (tricks, last-two, total), always True so the
+    caller keeps playing until eight tricks.
+    """
+    name = _contract_name(current_contract)
+    if name not in EARLY_END_CONTRACTS:
+        return True
+
+    remaining = [card for hand in hands.values() for card in hand]
+    if name in ("MINUS_KING", "PLUS_KING"):
+        return any(card.rank == "K" and card.suit == "hearts" for card in remaining)
+    if name in ("MINUS_HEARTS", "PLUS_HEARTS"):
+        return any(card.suit == "hearts" for card in remaining)
+    if name in ("MINUS_BOYS", "PLUS_BOYS"):
+        return any(card.rank in ("J", "K") for card in remaining)
+    if name in ("MINUS_GIRLS", "PLUS_GIRLS"):
+        return any(card.rank == "Q" for card in remaining)
+    return True
+
+
+def contract_round_over(
+    hands: dict[str, list[Card]],
+    current_contract: str | KingContract,
+    trick_count: int,
+) -> bool:
+    """True after 8 tricks, or earlier when all scoring cards for the contract are gone."""
+    if trick_count >= 8:
+        return True
+    return not scoring_material_remains(hands, current_contract)
 
 
 def legal_moves(hand: list[Card], lead_suit: str | None, current_contract: str) -> list[Card]:
@@ -49,10 +111,13 @@ def evaluate_trick(table: dict[str, Card], lead_suit: str | None) -> str | None:
     return max(matching, key=matching.get)
 
 
-def calculate_scores(table: dict[str, Card], current_contract: str, trick_number: int) -> int:
+def calculate_scores(
+    table: dict[str, Card],
+    current_contract: str | KingContract,
+    trick_number: int,
+) -> int:
     """Compute signed trick points for the winner under the active contract."""
-    if hasattr(current_contract, "name"):
-        current_contract = current_contract.name
+    current_contract = _contract_name(current_contract)
 
     sign = -1 if "MINUS_" in current_contract else 1
     cards = list(table.values())
